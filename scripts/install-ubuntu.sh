@@ -16,25 +16,32 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DEPLOY_DIR="${REPO_DIR}/deploy"
 ENV_FILE="${DEPLOY_DIR}/.env"
 
+export DEBIAN_FRONTEND=noninteractive
+
 # 1. Install prerequisites & Docker if not installed
 if ! command -v docker >/dev/null 2>&1; then
   echo "[1/4] Installing Docker Engine & Docker Compose plugin..."
   apt-get update -y
   apt-get install -y ca-certificates curl gnupg lsb-release openssl
-  install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-  chmod a+r /etc/apt/keyrings/docker.gpg
-  echo \
-    "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
-    $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | tee /etc/apt/sources.list.d/docker.list >/dev/null
-  apt-get update -y
-  apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  if curl -fsSL --max-time 8 https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg 2>/dev/null; then
+    install -m 0755 -d /etc/apt/keyrings
+    chmod a+r /etc/apt/keyrings/docker.gpg
+    echo \
+      "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
+      $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | tee /etc/apt/sources.list.d/docker.list >/dev/null
+    apt-get update -y
+    apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  else
+    echo "[INFO] download.docker.com blocked; installing Docker from official Ubuntu repository (docker.io + docker-compose-v2)..."
+    rm -f /etc/apt/keyrings/docker.gpg /etc/apt/sources.list.d/docker.list
+    apt-get install -y docker.io docker-compose-v2 docker-buildx
+  fi
   systemctl enable --now docker
 else
   echo "[1/4] Docker is already installed: $(docker --version)"
   if ! docker compose version >/dev/null 2>&1; then
     apt-get update -y
-    apt-get install -y docker-compose-plugin
+    apt-get install -y docker-compose-v2 || apt-get install -y docker-compose-plugin
   fi
 fi
 
