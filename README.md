@@ -43,7 +43,7 @@ npm run dev
 
 ## نصب سریع روی سرور لینوکس اوبونتو (Ubuntu 20.04 / 22.04 / 24.04)
 ```bash
-git clone <YOUR_GITHUB_REPO_URL> /opt/ibs-next
+git clone https://github.com/warmulti/IBSX.git /opt/ibs-next
 cd /opt/ibs-next
 sudo bash scripts/install-ubuntu.sh
 ```
