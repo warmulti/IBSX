@@ -1,0 +1,9 @@
+# Binaries & build artifacts
+backend/bin/
+frontend/.next/
+frontend/node_modules/
+frontend/out/
+
+# Environment
+.env
+.env.local
