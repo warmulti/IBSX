@@ -38,6 +38,22 @@ else
   fi
 fi
 
+# Auto-configure Docker registry mirrors if Docker Hub returns 403 (geo-restricted regions)
+HUB_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 https://registry-1.docker.io/v2/ || echo 000)"
+if [ "${HUB_CODE}" = "403" ] || [ "${HUB_CODE}" = "000" ]; then
+  echo "[INFO] Docker Hub returned HTTP ${HUB_CODE}; configuring registry mirrors in /etc/docker/daemon.json..."
+  mkdir -p /etc/docker
+  cat > /etc/docker/daemon.json <<'EOF'
+{
+  "registry-mirrors": [
+    "https://docker.arvancloud.ir",
+    "https://docker.iranserver.com"
+  ]
+}
+EOF
+  systemctl restart docker
+fi
+
 # 2. Generate secure .env if missing
 SERVER_IP="$(curl -4 -s --max-time 4 https://api.ipify.org || hostname -I | awk '{print $1}')"
 if [ ! -f "${ENV_FILE}" ]; then
