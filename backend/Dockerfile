@@ -11,7 +11,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /ibs-server ./cmd/serv
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /ibs-radtest ./cmd/radtest
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata postgresql16-client
 WORKDIR /app
 COPY --from=builder /ibs-server /usr/local/bin/ibs-server
 COPY --from=builder /ibs-radtest /usr/local/bin/ibs-radtest

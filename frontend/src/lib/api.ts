@@ -15,25 +15,36 @@ export interface AdminUser {
   username: string;
   full_name: string;
   role: string;
+  deposit_balance: number;
+  deposit_limit: number;
+  comment: string;
+  is_active: boolean;
+  created_at: string;
 }
 
 export interface DashboardStats {
   total_users: number;
   active_users: number;
   expired_users: number;
+  locked_users: number;
   online_sessions: number;
   total_ras: number;
   active_ras: number;
   total_groups: number;
   total_plans: number;
+  total_admins: number;
   recent_auth_accepts: number;
   recent_auth_rejects: number;
   live_upload_bytes: number;
   live_download_bytes: number;
+  users_by_group?: Record<string, number>;
+  online_by_ras?: Record<string, number>;
+  online_by_protocol?: Record<string, number>;
 }
 
 export interface User {
   id: string;
+  legacy_ibsng_id?: number | null;
   username: string;
   password_plain?: string;
   full_name: string;
@@ -42,11 +53,18 @@ export interface User {
   group_id?: string | null;
   charge_plan_id?: string | null;
   status: string;
+  lock_reason?: string;
   credit_balance: number;
+  traffic_mode: string; // inherit, unlimited, total, monthly, monthly_and_total
   traffic_limit_bytes: number;
   traffic_used_bytes: number;
+  monthly_traffic_limit_bytes: number;
+  monthly_traffic_used_bytes: number;
+  monthly_reset_at?: string | null;
   time_limit_seconds: number;
   time_used_seconds: number;
+  rel_exp_value?: number | null;
+  rel_exp_unit?: string;
   first_login_at?: string | null;
   expires_at?: string | null;
   simultaneous_use?: number | null;
@@ -56,6 +74,22 @@ export interface User {
   mac_binding?: string;
   comment: string;
   created_at: string;
+}
+
+export interface AddUserSaveDetail {
+  id: string;
+  username: string;
+  password_plain: string;
+}
+
+export interface AddUserSave {
+  id: string;
+  admin_username: string;
+  group_name: string;
+  user_count: number;
+  comment: string;
+  created_at: string;
+  details?: AddUserSaveDetail[];
 }
 
 export interface ChargePlan {
@@ -94,9 +128,35 @@ export interface UserGroup {
   name: string;
   charge_plan_id?: string | null;
   ip_pool_id?: string | null;
+  duration_value: number;
+  duration_unit: string; // hours, days, months, years, unlimited
+  expire_mode: string; // first_login, fixed_date, never
+  traffic_mode: string; // unlimited, total, monthly, monthly_and_total
+  monthly_traffic_bytes: number;
+  total_traffic_bytes: number;
+  time_limit_seconds: number;
+  download_kbps: number;
+  upload_kbps: number;
+  burst_download_kbps: number;
+  burst_upload_kbps: number;
   simultaneous_use?: number | null;
+  price: number;
+  interim_interval_sec: number;
+  rules?: ChargePlan["rules"];
   allowed_ras_ids: string[];
   allowed_protocols: string[];
+  description: string;
+}
+
+export interface IPPool {
+  id: string;
+  name: string;
+  start_ip: string;
+  end_ip: string;
+  gateway?: string;
+  dns_primary?: string;
+  dns_secondary?: string;
+  ras_pool_name: string;
   description: string;
 }
 
@@ -164,6 +224,49 @@ export interface ConnectionLog {
   terminate_cause: string;
 }
 
+export interface UsageSummary {
+  username: string;
+  sessions_count: number;
+  total_time_sec: number;
+  total_input_bytes: number;
+  total_output_bytes: number;
+  total_bytes: number;
+}
+
+export interface CreditLog {
+  id: string;
+  username: string;
+  admin_username: string;
+  action: string;
+  delta_credit: number;
+  delta_bytes: number;
+  delta_seconds: number;
+  comment: string;
+  created_at: string;
+}
+
+export interface DepositLog {
+  id: string;
+  admin_username: string;
+  actor_username: string;
+  action: string;
+  delta_deposit: number;
+  balance_after: number;
+  comment: string;
+  created_at: string;
+}
+
+export interface AuditLog {
+  id: string;
+  admin_username: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  details: Record<string, string>;
+  ip_address: string;
+  created_at: string;
+}
+
 export interface VSADef {
   id?: string;
   vendor_name: string;
@@ -172,6 +275,32 @@ export interface VSADef {
   attr_id: number;
   data_type: string;
   description?: string;
+}
+
+export interface IBSngRestoreReport {
+  dry_run: boolean;
+  format_detected: string;
+  admins_found: number;
+  admins_imported: number;
+  ras_found: number;
+  ras_imported: number;
+  ip_pools_found: number;
+  ip_pools_imported: number;
+  charges_found: number;
+  charges_imported: number;
+  groups_found: number;
+  groups_imported: number;
+  users_found: number;
+  users_imported: number;
+  users_updated: number;
+  users_skipped: number;
+  saves_found: number;
+  saves_imported: number;
+  cdrs_found: number;
+  cdrs_imported: number;
+  sample_groups?: string[];
+  sample_users?: string[];
+  warnings?: string[];
 }
 
 export function formatBytes(bytes: number): string {
@@ -196,13 +325,28 @@ export function formatDuration(sec: number): string {
   return `${s}s`;
 }
 
+export function formatTrafficMode(mode: string): string {
+  switch (mode) {
+    case "unlimited":
+      return "نامحدود (Unlimited)";
+    case "monthly":
+      return "ترافیک ماهانه (ریست خودکار)";
+    case "total":
+      return "ترافیک کل (حجمی)";
+    case "monthly_and_total":
+      return "ماهانه + حجم کل";
+    default:
+      return "ارث‌بری از گروه";
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   token: string | null,
   init?: RequestInit
 ): Promise<T> {
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
     ...(init?.headers as Record<string, string>),
   };
   if (token) {

@@ -3,64 +3,78 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
+  BarChart3,
+  Database,
   FileText,
-  Gauge,
-  LayoutDashboard,
+  Home,
+  Layers,
   LogOut,
   Radio,
-  Router,
+  Settings,
   Shield,
+  UserCog,
   Users,
-  Wifi,
 } from "lucide-react";
 import {
   ActiveSession,
+  AddUserSave,
   AdminUser,
   apiFetch,
+  AuditLog,
   AuthLog,
   ChargePlan,
   ConnectionLog,
+  CreditLog,
   DashboardStats,
+  DepositLog,
   formatBytes,
   getApiBase,
+  IPPool,
   RASDevice,
+  UsageSummary,
   User,
   UserGroup,
   VSADef,
 } from "@/lib/api";
-import { UsersTab } from "@/components/UsersTab";
-import { RASTab } from "@/components/RASTab";
-import { PlansGroupsTab } from "@/components/PlansGroupsTab";
-import { LogsTab, SessionsTab } from "@/components/SessionsLogsTab";
+import { UsersSection, UserSubTab } from "@/components/UsersSection";
+import { GroupsSection } from "@/components/GroupsSection";
+import { GraphsSection, ReportsSection, ReportSubTab } from "@/components/ReportsGraphsSection";
+import { AdminsSection, SettingsSection, SettingSubTab } from "@/components/AdminSettingsSection";
 
-type TabKey = "dashboard" | "online" | "users" | "plans" | "ras" | "logs";
+type MainNav = "home" | "user" | "group" | "report" | "graph" | "admin" | "setting";
 
 export default function HomePage() {
   const [token, setToken] = useState<string | null>(null);
-  const [admin, setAdmin] = useState<AdminUser | null>(null);
-  const [tab, setTab] = useState<TabKey>("dashboard");
+  const [me, setMe] = useState<AdminUser | null>(null);
+  const [nav, setNav] = useState<MainNav>("home");
+  const [userSub, setUserSub] = useState<UserSubTab>("search");
+  const [reportSub, setReportSub] = useState<ReportSubTab>("online");
+  const [settingSub, setSettingSub] = useState<SettingSubTab>("restore");
 
-  // Login state
+  // Login
   const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin123");
+  const [password, setPassword] = useState("");
   const [loginErr, setLoginErr] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Live data state
+  // Full IBSng Data State (backed by PostgreSQL)
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [groups, setGroups] = useState<UserGroup[]>([]);
+  const [saves, setSaves] = useState<AddUserSave[]>([]);
   const [plans, setPlans] = useState<ChargePlan[]>([]);
+  const [ipPools, setIPPools] = useState<IPPool[]>([]);
+  const [admins, setAdmins] = useState<AdminUser[]>([]);
   const [rasList, setRasList] = useState<RASDevice[]>([]);
   const [vendors, setVendors] = useState<string[]>([]);
-  const [dictionaries, setDictionaries] = useState<{ builtin: VSADef[]; custom: VSADef[] }>({
-    builtin: [],
-    custom: [],
-  });
+  const [dictionaries, setDictionaries] = useState<{ builtin: VSADef[]; custom: VSADef[] }>({ builtin: [], custom: [] });
   const [sessions, setSessions] = useState<ActiveSession[]>([]);
   const [authLogs, setAuthLogs] = useState<AuthLog[]>([]);
   const [connLogs, setConnLogs] = useState<ConnectionLog[]>([]);
-  const [liveEvents, setLiveEvents] = useState<{ type: string; time: string; summary: string }[]>([]);
+  const [usages, setUsages] = useState<UsageSummary[]>([]);
+  const [creditLogs, setCreditLogs] = useState<CreditLog[]>([]);
+  const [depositLogs, setDepositLogs] = useState<DepositLog[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   useEffect(() => {
     const saved = localStorage.getItem("ibs_token");
@@ -69,30 +83,44 @@ export default function HomePage() {
 
   const loadAll = useCallback(async (tok: string) => {
     try {
-      const [st, us, gr, pl, rl, vn, dt, ss, al, cl] = await Promise.all([
+      const [st, us, gr, sv, pl, ip, ad, rl, vn, dt, ss, al, cl, ug, cr, dp, au] = await Promise.all([
         apiFetch<DashboardStats>("/api/v1/dashboard/stats", tok),
         apiFetch<User[]>("/api/v1/users", tok),
         apiFetch<UserGroup[]>("/api/v1/groups", tok),
+        apiFetch<AddUserSave[]>("/api/v1/user-saves?limit=50", tok),
         apiFetch<ChargePlan[]>("/api/v1/plans", tok),
+        apiFetch<IPPool[]>("/api/v1/ip-pools", tok),
+        apiFetch<AdminUser[]>("/api/v1/admins", tok),
         apiFetch<RASDevice[]>("/api/v1/ras", tok),
         apiFetch<{ vendors: string[] }>("/api/v1/ras/vendors", tok),
         apiFetch<{ builtin: VSADef[]; custom: VSADef[] }>("/api/v1/dictionaries", tok),
         apiFetch<ActiveSession[]>("/api/v1/sessions", tok),
         apiFetch<AuthLog[]>("/api/v1/logs/auth?limit=100", tok),
         apiFetch<ConnectionLog[]>("/api/v1/logs/connections?limit=100", tok),
+        apiFetch<UsageSummary[]>("/api/v1/reports/usages?limit=100", tok),
+        apiFetch<CreditLog[]>("/api/v1/logs/credit?limit=100", tok),
+        apiFetch<DepositLog[]>("/api/v1/logs/deposits?limit=100", tok),
+        apiFetch<AuditLog[]>("/api/v1/logs/audit?limit=100", tok),
       ]);
       setStats(st);
       setUsers(us || []);
       setGroups(gr || []);
+      setSaves(sv || []);
       setPlans(pl || []);
+      setIPPools(ip || []);
+      setAdmins(ad || []);
       setRasList(rl || []);
       setVendors(vn.vendors || []);
       setDictionaries(dt || { builtin: [], custom: [] });
       setSessions(ss || []);
       setAuthLogs(al || []);
       setConnLogs(cl || []);
+      setUsages(ug || []);
+      setCreditLogs(cr || []);
+      setDepositLogs(dp || []);
+      setAuditLogs(au || []);
     } catch {
-      // Token may have expired
+      // ignore transient error
     }
   }, []);
 
@@ -100,30 +128,14 @@ export default function HomePage() {
     if (!token) return;
     loadAll(token);
     apiFetch<AdminUser>("/api/v1/auth/me", token)
-      .then(setAdmin)
+      .then(setMe)
       .catch(() => {
         localStorage.removeItem("ibs_token");
         setToken(null);
       });
 
-    // Subscribe to live RADIUS / Session SSE stream
     const es = new EventSource(`${getApiBase()}/api/v1/events/stream?token=${encodeURIComponent(token)}`);
-    es.onmessage = (ev) => {
-      try {
-        const parsed = JSON.parse(ev.data);
-        setLiveEvents((prev) => [
-          {
-            type: parsed.type,
-            time: new Date().toLocaleTimeString("fa-IR"),
-            summary: JSON.stringify(parsed.data).slice(0, 110),
-          },
-          ...prev.slice(0, 14),
-        ]);
-        loadAll(token);
-      } catch {
-        // ignore ping
-      }
-    };
+    es.onmessage = () => loadAll(token);
     return () => es.close();
   }, [token, loadAll]);
 
@@ -132,17 +144,13 @@ export default function HomePage() {
     setLoading(true);
     setLoginErr("");
     try {
-      const res = await apiFetch<{ token: string; admin: AdminUser }>(
-        "/api/v1/auth/login",
-        null,
-        {
-          method: "POST",
-          body: JSON.stringify({ username, password }),
-        }
-      );
+      const res = await apiFetch<{ token: string; admin: AdminUser }>("/api/v1/auth/login", null, {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
       localStorage.setItem("ibs_token", res.token);
       setToken(res.token);
-      setAdmin(res.admin);
+      setMe(res.admin);
     } catch (err: unknown) {
       setLoginErr(err instanceof Error ? err.message : "خطا در ورود");
     } finally {
@@ -153,265 +161,262 @@ export default function HomePage() {
   function logout() {
     localStorage.removeItem("ibs_token");
     setToken(null);
-    setAdmin(null);
+    setMe(null);
   }
 
   if (!token) {
     return (
       <main className="min-h-screen flex items-center justify-center p-4 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-cyan-950/40 via-[#090d16] to-[#090d16]">
-        <form
-          onSubmit={handleLogin}
-          className="w-full max-w-md p-8 rounded-3xl bg-slate-900/80 border border-slate-800 backdrop-blur-xl shadow-2xl space-y-6"
-        >
+        <form onSubmit={handleLogin} className="w-full max-w-md p-8 rounded-3xl bg-slate-900/80 border border-slate-800 shadow-2xl space-y-6">
           <div className="text-center space-y-2">
             <div className="w-14 h-14 mx-auto rounded-2xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-400">
               <Shield className="w-7 h-7" />
             </div>
-            <h1 className="text-2xl font-extrabold text-white tracking-tight">
-              IBS-Next <span className="text-cyan-400">AAA</span>
-            </h1>
-            <p className="text-xs text-slate-400">
-              پنل مدیریت هوشمند اکانتینگ، RADIUS و تمام RASها
-            </p>
+            <h1 className="text-2xl font-extrabold text-white">IBS-Next <span className="text-cyan-400">AAA</span></h1>
+            <p className="text-xs text-slate-400">نسخه کامل هم‌سطح IBSng با دیتابیس PostgreSQL و پشتیبانی تمام RASها</p>
           </div>
-
-          {loginErr && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs text-center">
-              {loginErr}
-            </div>
-          )}
-
+          {loginErr && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs text-center">{loginErr}</div>}
           <div className="space-y-3">
             <div>
               <label className="text-xs text-slate-400 block mb-1.5">نام کاربری ادمین</label>
-              <input
-                required
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm font-mono focus:outline-none focus:border-cyan-500"
-              />
+              <input required value={username} onChange={(e) => setUsername(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm font-mono" />
             </div>
             <div>
               <label className="text-xs text-slate-400 block mb-1.5">رمز عبور</label>
-              <input
-                required
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm font-mono focus:outline-none focus:border-cyan-500"
-              />
+              <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm font-mono" />
             </div>
           </div>
-
-          <button
-            disabled={loading}
-            type="submit"
-            className="w-full py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition shadow-lg shadow-cyan-500/20"
-          >
-            {loading ? "در حال احراز هویت..." : "ورود به پنل مدیریت"}
+          <button disabled={loading} type="submit" className="w-full py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm">
+            {loading ? "در حال ورود..." : "ورود به سیستم"}
           </button>
         </form>
       </main>
     );
   }
 
-  const navItems: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { key: "dashboard", label: "داشبورد زنده", icon: <LayoutDashboard className="w-4 h-4" /> },
-    { key: "online", label: "کاربران آنلاین", icon: <Wifi className="w-4 h-4" />, badge: sessions.length },
-    { key: "users", label: "مدیریت کاربران", icon: <Users className="w-4 h-4" />, badge: users.length },
-    { key: "plans", label: "تعرفه‌ها و گروه‌ها", icon: <Gauge className="w-4 h-4" /> },
-    { key: "ras", label: "RASها و دیکشنری VSA", icon: <Router className="w-4 h-4" />, badge: rasList.length },
-    { key: "logs", label: "لاگ‌ها و CDR", icon: <FileText className="w-4 h-4" /> },
+  // Exact IBSng top navigation: HOME | USER | GROUP | REPORT | GRAPH | ADMIN | SETTING
+  const topNav: { key: MainNav; label: string; fa: string; icon: React.ReactNode; badge?: number }[] = [
+    { key: "home", label: "HOME", fa: "خانه", icon: <Home className="w-4 h-4" /> },
+    { key: "user", label: "USER", fa: "کاربران", icon: <Users className="w-4 h-4" />, badge: users.length },
+    { key: "group", label: "GROUP", fa: "گروه‌ها", icon: <Layers className="w-4 h-4" />, badge: groups.length },
+    { key: "report", label: "REPORT", fa: "گزارش‌ها", icon: <FileText className="w-4 h-4" />, badge: sessions.length },
+    { key: "graph", label: "GRAPH", fa: "نمودارها", icon: <BarChart3 className="w-4 h-4" /> },
+    { key: "admin", label: "ADMIN", fa: "نماینده‌ها", icon: <UserCog className="w-4 h-4" />, badge: admins.length },
+    { key: "setting", label: "SETTING", fa: "تنظیمات و Restore", icon: <Settings className="w-4 h-4" /> },
   ];
 
+  const jump = (m: MainNav, sub?: string) => {
+    setNav(m);
+    if (m === "user" && sub) setUserSub(sub as UserSubTab);
+    if (m === "report" && sub) setReportSub(sub as ReportSubTab);
+    if (m === "setting" && sub) setSettingSub(sub as SettingSubTab);
+  };
+
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row">
-      {/* Sidebar */}
-      <aside className="w-full lg:w-64 bg-slate-950/90 border-b lg:border-b-0 lg:border-l border-slate-800/80 p-4 flex flex-col justify-between">
-        <div className="space-y-6">
-          <div className="flex items-center gap-3 px-2 pt-1">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+    <div className="min-h-screen flex flex-col">
+      {/* Top IBSng-style Navigation Bar */}
+      <header className="sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500 to-violet-600 flex items-center justify-center text-white shadow-lg shadow-cyan-500/20">
               <Shield className="w-5 h-5" />
             </div>
             <div>
-              <div className="font-extrabold text-white text-base">IBS-Next</div>
-              <div className="text-[11px] text-emerald-400 flex items-center gap-1">
-                <Radio className="w-3 h-3 animate-pulse" />
-                RADIUS :1812 / :1813
+              <div className="font-extrabold text-white text-sm tracking-wide">IBS-Next <span className="text-cyan-400">NEXT GENERATION</span></div>
+              <div className="text-[10px] text-emerald-400 flex items-center gap-1 font-mono">
+                <Radio className="w-3 h-3 animate-pulse" /> PostgreSQL + RADIUS :1812/:1813 Active
               </div>
             </div>
           </div>
 
-          <nav className="space-y-1">
-            {navItems.map((item) => (
+          <nav className="flex flex-wrap items-center gap-1">
+            {topNav.map((item) => (
               <button
                 key={item.key}
-                onClick={() => setTab(item.key)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
-                  tab === item.key
-                    ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-semibold"
-                    : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
+                onClick={() => setNav(item.key)}
+                className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+                  nav === item.key
+                    ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/20"
+                    : "text-slate-300 hover:bg-slate-900 hover:text-white"
                 }`}
               >
-                <span className="flex items-center gap-2.5">
-                  {item.icon}
-                  {item.label}
-                </span>
+                {item.icon}
+                <span>{item.fa}</span>
                 {item.badge !== undefined && (
-                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-900 text-slate-300">
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${nav === item.key ? "bg-slate-950/20 text-slate-950" : "bg-slate-800 text-slate-300"}`}>
                     {item.badge}
                   </span>
                 )}
               </button>
             ))}
           </nav>
-        </div>
 
-        <div className="pt-4 mt-4 border-t border-slate-800/80 flex items-center justify-between px-2">
-          <div>
-            <div className="text-xs font-semibold text-white">{admin?.username || "admin"}</div>
-            <div className="text-[11px] text-slate-500">{admin?.role || "superadmin"}</div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-mono text-slate-400 hidden sm:inline">{me?.username || "admin"}</span>
+            <button onClick={logout} title="خروج" className="p-2 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300">
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            onClick={logout}
-            title="خروج"
-            className="p-2 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
         </div>
-      </aside>
+      </header>
 
       {/* Main Content */}
-      <main className="flex-1 p-5 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-800/70">
-          <h1 className="text-xl font-bold text-white">
-            {navItems.find((n) => n.key === tab)?.label}
-          </h1>
-          <div className="text-xs font-mono text-slate-400">
-            API: {getApiBase()} • Universal RAS Engine Active
-          </div>
-        </header>
-
-        {tab === "dashboard" && (
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 lg:p-6 space-y-6">
+        {/* HOME — Exact IBSng Control Center + Live KPIs */}
+        {nav === "home" && (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard
-                label="کاربران آنلاین"
-                value={String(stats?.online_sessions ?? 0)}
-                sub={`↓ ${formatBytes(stats?.live_download_bytes ?? 0)} / ↑ ${formatBytes(stats?.live_upload_bytes ?? 0)}`}
-                accent="text-emerald-400"
-              />
-              <StatCard
-                label="کل مشترکین"
-                value={String(stats?.total_users ?? 0)}
-                sub={`${stats?.active_users ?? 0} فعال • ${stats?.expired_users ?? 0} منقضی`}
-                accent="text-cyan-400"
-              />
-              <StatCard
-                label="RAS / روترهای متصل"
-                value={`${stats?.active_ras ?? 0} / ${stats?.total_ras ?? 0}`}
-                sub={`${vendors.length} درایور وندور فعال`}
-                accent="text-violet-400"
-              />
-              <StatCard
-                label="احراز هویت ۲۴ ساعت اخیر"
-                value={`${stats?.recent_auth_accepts ?? 0} ✓`}
-                sub={`${stats?.recent_auth_rejects ?? 0} رد شده (Reject)`}
-                accent="text-amber-400"
-              />
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+              <KPI label="کاربران آنلاین" value={String(stats?.online_sessions ?? 0)} sub={`↓ ${formatBytes(stats?.live_download_bytes ?? 0)}`} accent="text-emerald-400" />
+              <KPI label="کل مشترکین DB" value={String(stats?.total_users ?? 0)} sub={`${stats?.active_users ?? 0} فعال • ${stats?.locked_users ?? 0} قفل`} accent="text-cyan-400" />
+              <KPI label="گروه‌های 1-3-6-12m" value={String(stats?.total_groups ?? 0)} sub="نامحدود / ماهانه / حجمی" accent="text-violet-400" />
+              <KPI label="RASهای متصل" value={`${stats?.active_ras ?? 0}/${stats?.total_ras ?? 0}`} sub={`${vendors.length} درایور وندور`} accent="text-amber-400" />
+              <KPI label="Auth ۲۴ ساعت" value={`${stats?.recent_auth_accepts ?? 0} ✓`} sub={`${stats?.recent_auth_rejects ?? 0} Reject`} accent="text-sky-400" />
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="p-5 rounded-2xl bg-slate-900/75 border border-slate-800 space-y-3">
-                <h3 className="font-bold text-white flex items-center gap-2 text-sm">
-                  <Activity className="w-4 h-4 text-cyan-400" />
-                  فید زنده رویدادهای RADIUS (Real-time SSE)
-                </h3>
-                <div className="space-y-2 max-h-64 overflow-y-auto font-mono text-xs">
-                  {liveEvents.map((ev, i) => (
-                    <div key={i} className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80 flex items-start justify-between gap-2">
-                      <div>
-                        <span className="text-cyan-400 font-bold">{ev.type}</span>
-                        <div className="text-slate-400 text-[11px] break-all mt-0.5">{ev.summary}</div>
-                      </div>
-                      <span className="text-slate-500 shrink-0">{ev.time}</span>
-                    </div>
-                  ))}
-                  {liveEvents.length === 0 && (
-                    <div className="text-slate-500 font-sans py-8 text-center">
-                      در انتظار دریافت پکت‌های RADIUS از روترها یا ابزار شبیه‌ساز <code className="text-cyan-400">radtest</code>...
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-slate-900/75 border border-slate-800 space-y-3">
-                <h3 className="font-bold text-white text-sm">راهنمای سریع اتصال MikroTik (L2TP / PPTP / SSTP)</h3>
-                <pre className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-emerald-300 overflow-x-auto dir-ltr text-left">
-{`/radius add service=ppp,hotspot address=<IBS_SERVER_IP> secret=testing123
-/radius incoming set accept=yes port=3799
-/ppp aaa set use-radius=yes accounting=yes interim-update=1m`}
-                </pre>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  پس از اجرای این ۳ دستور روی میکروتیک، تمام سرویس‌های <span className="font-mono text-cyan-300">L2TP / PPTP / SSTP / PPPoE</span> با پشتیبانی کامل از <span className="font-mono text-cyan-300">MS-CHAPv2 + MPPE</span>، اعمال سرعت خودکار، FUP زنده و قطع آنی (PoD) به سیستم متصل می‌شوند.
-                </p>
-              </div>
+            {/* IBSng Classic Home Directory Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <HomeCard
+                title="User (مدیریت کاربران)"
+                icon={<Users className="w-4 h-4 text-cyan-400" />}
+                links={[
+                  ["User Information (پروفایل و مصرف کاربر)", () => jump("user", "info")],
+                  ["Search User (جستجوی پیشرفته)", () => jump("user", "search")],
+                  ["Add New User (تکی و دسته‌ای)", () => jump("user", "add")],
+                  ["Add User Saves (لیست دسته‌های ساخته‌شده)", () => jump("user", "saves")],
+                ]}
+              />
+              <HomeCard
+                title="Group (گروه‌های ۱-۳-۶-۱۲ ماهه و ترافیک)"
+                icon={<Layers className="w-4 h-4 text-violet-400" />}
+                links={[
+                  ["Group List (مدیریت گروه‌ها و قالب‌های آماده)", () => jump("group")],
+                  ["گروه‌های ترافیک نامحدود (Unlimited)", () => jump("group")],
+                  ["گروه‌های ترافیک ماهانه (Monthly Auto-Reset)", () => jump("group")],
+                ]}
+              />
+              <HomeCard
+                title="Setting & IBSng Restore (تنظیمات و ریستور)"
+                icon={<Database className="w-4 h-4 text-emerald-400" />}
+                links={[
+                  ["★ Restore دیتابیس قدیمی IBSng (.sql/.dump)", () => jump("setting", "restore")],
+                  ["RAS & VSA Dictionaries (میکروتیک و همه RASها)", () => jump("setting", "ras")],
+                  ["IP Pool (مدیریت رنج IP)", () => jump("setting", "ippool")],
+                  ["Charge Rules & Clean Reports", () => jump("setting", "clean")],
+                ]}
+              />
+              <HomeCard
+                title="Report (گزارش‌ها و مانیتورینگ)"
+                icon={<Activity className="w-4 h-4 text-amber-400" />}
+                links={[
+                  ["Online Users (آنلاین‌ها + Kick + CoA)", () => jump("report", "online")],
+                  ["Connection Logs & Usages (CDR و مصرف)", () => jump("report", "cdr")],
+                  ["Credit & Deposit Changes", () => jump("report", "credit")],
+                  ["User Audit Logs & Auth Console", () => jump("report", "auth")],
+                ]}
+              />
+              <HomeCard
+                title="Admin (نمایندگان و سطوح دسترسی)"
+                icon={<UserCog className="w-4 h-4 text-rose-400" />}
+                links={[
+                  ["Admin List (لیست ادمین‌ها و نماینده‌ها)", () => jump("admin")],
+                  ["Deposit Changes (تاریخچه کیف پول نماینده‌ها)", () => jump("report", "deposit")],
+                ]}
+              />
+              <HomeCard
+                title="Graph (نمودارهای زنده و تحلیلی)"
+                icon={<BarChart3 className="w-4 h-4 text-sky-400" />}
+                links={[
+                  ["Users by Group & Traffic Analysis", () => jump("graph")],
+                  ["Online Users by RAS & Protocol Graph", () => jump("graph")],
+                ]}
+              />
             </div>
           </div>
         )}
 
-        {tab === "online" && (
-          <SessionsTab token={token} sessions={sessions} onRefresh={() => loadAll(token)} />
-        )}
-        {tab === "users" && (
-          <UsersTab
+        {nav === "user" && (
+          <UsersSection
             token={token}
+            subTab={userSub}
+            onSubTab={setUserSub}
             users={users}
             groups={groups}
-            plans={plans}
+            saves={saves}
             onRefresh={() => loadAll(token)}
           />
         )}
-        {tab === "plans" && (
-          <PlansGroupsTab
+
+        {nav === "group" && (
+          <GroupsSection token={token} groups={groups} ipPools={ipPools} onRefresh={() => loadAll(token)} />
+        )}
+
+        {nav === "report" && (
+          <ReportsSection
             token={token}
-            plans={plans}
-            groups={groups}
+            subTab={reportSub}
+            onSubTab={setReportSub}
+            sessions={sessions}
+            connLogs={connLogs}
+            usages={usages}
+            creditLogs={creditLogs}
+            depositLogs={depositLogs}
+            auditLogs={auditLogs}
+            authLogs={authLogs}
             onRefresh={() => loadAll(token)}
           />
         )}
-        {tab === "ras" && (
-          <RASTab
+
+        {nav === "graph" && <GraphsSection stats={stats} />}
+
+        {nav === "admin" && <AdminsSection token={token} admins={admins} onRefresh={() => loadAll(token)} />}
+
+        {nav === "setting" && (
+          <SettingsSection
             token={token}
+            subTab={settingSub}
+            onSubTab={setSettingSub}
             rasList={rasList}
             vendors={vendors}
             dictionaries={dictionaries}
+            ipPools={ipPools}
+            plans={plans}
             onRefresh={() => loadAll(token)}
           />
         )}
-        {tab === "logs" && <LogsTab authLogs={authLogs} connLogs={connLogs} />}
       </main>
     </div>
   );
 }
 
-function StatCard({
-  label,
-  value,
-  sub,
-  accent,
-}: {
-  label: string;
-  value: string;
-  sub: string;
-  accent: string;
-}) {
+function KPI({ label, value, sub, accent }: { label: string; value: string; sub: string; accent: string }) {
   return (
-    <div className="p-5 rounded-2xl bg-slate-900/75 border border-slate-800 space-y-1.5">
-      <div className="text-xs text-slate-400">{label}</div>
+    <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-1">
+      <div className="text-[11px] text-slate-400">{label}</div>
       <div className={`text-2xl font-extrabold font-mono ${accent}`}>{value}</div>
       <div className="text-[11px] text-slate-500 font-mono">{sub}</div>
+    </div>
+  );
+}
+
+function HomeCard({ title, icon, links }: { title: string; icon: React.ReactNode; links: [string, () => void][] }) {
+  return (
+    <div className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden">
+      <div className="px-4 py-3 bg-slate-950/90 border-b border-slate-800 flex items-center gap-2 font-bold text-sm text-white">
+        {icon}
+        {title}
+      </div>
+      <div className="p-2 divide-y divide-slate-800/50">
+        {links.map(([label, fn]) => (
+          <button
+            key={label}
+            onClick={fn}
+            className="w-full text-right px-3 py-2.5 text-xs text-slate-300 hover:text-cyan-300 hover:bg-slate-800/40 rounded-lg transition flex items-center justify-between"
+          >
+            <span>{label}</span>
+            <span className="text-slate-600">←</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

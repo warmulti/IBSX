@@ -14,18 +14,21 @@ import (
 
 // MemoryStore is a thread-safe in-memory Repository ideal for instant local development and E2E testing.
 type MemoryStore struct {
-	mu       sync.RWMutex
-	admins   map[string]*models.Admin
-	ras      map[string]*models.RASDevice
-	vsas     map[string]*models.VSADictionaryEntry
-	pools    map[string]*models.IPPool
-	plans    map[string]*models.ChargePlan
-	groups   map[string]*models.UserGroup
-	users    map[string]*models.User
-	sessions map[string]*models.ActiveSession // keyed by AcctUniqueID
-	connLogs []*models.ConnectionLog
-	authLogs []*models.AuthLog
-	credLogs []*models.CreditLog
+	mu        sync.RWMutex
+	admins    map[string]*models.Admin
+	ras       map[string]*models.RASDevice
+	vsas      map[string]*models.VSADictionaryEntry
+	pools     map[string]*models.IPPool
+	plans     map[string]*models.ChargePlan
+	groups    map[string]*models.UserGroup
+	users     map[string]*models.User
+	saves     map[string]*models.AddUserSave
+	sessions  map[string]*models.ActiveSession
+	connLogs  []*models.ConnectionLog
+	authLogs  []*models.AuthLog
+	credLogs  []*models.CreditLog
+	depLogs   []*models.DepositLog
+	auditLogs []*models.AuditLog
 }
 
 func NewMemoryStore(defaultAdminUser, defaultAdminPass string) *MemoryStore {
@@ -37,11 +40,14 @@ func NewMemoryStore(defaultAdminUser, defaultAdminPass string) *MemoryStore {
 		plans:    make(map[string]*models.ChargePlan),
 		groups:   make(map[string]*models.UserGroup),
 		users:    make(map[string]*models.User),
+		saves:    make(map[string]*models.AddUserSave),
 		sessions: make(map[string]*models.ActiveSession),
 	}
 	s.seedDefaults(defaultAdminUser, defaultAdminPass)
 	return s
 }
+
+func intPtr(v int) *int { return &v }
 
 func (s *MemoryStore) seedDefaults(adminUser, adminPass string) {
 	now := time.Now()
@@ -65,7 +71,6 @@ func (s *MemoryStore) seedDefaults(adminUser, adminPass string) {
 		UpdatedAt:    now,
 	}
 
-	// Default IP Pool
 	poolID := uuid.NewString()
 	s.pools[poolID] = &models.IPPool{
 		ID:           poolID,
@@ -80,19 +85,17 @@ func (s *MemoryStore) seedDefaults(adminUser, adminPass string) {
 		CreatedAt:    now,
 	}
 
-	// Default Charge Plans
 	plan1ID := uuid.NewString()
 	s.plans[plan1ID] = &models.ChargePlan{
 		ID:                 plan1ID,
 		Name:               "VPN-50GB-Monthly",
 		PlanType:           "hybrid",
 		Price:              150000,
-		TrafficLimitBytes:  50 * 1024 * 1024 * 1024, // 50 GB
-		TimeLimitSeconds:   0,
+		TrafficLimitBytes:  50 * 1024 * 1024 * 1024,
 		ValidityDays:       30,
 		ExpireMode:         "first_login",
-		DownloadKbps:       20480, // 20 Mbps
-		UploadKbps:         10240, // 10 Mbps
+		DownloadKbps:       20480,
+		UploadKbps:         10240,
 		BurstDownloadKbps:  30720,
 		BurstUploadKbps:    15360,
 		BurstThresholdKbps: 15360,
@@ -113,50 +116,34 @@ func (s *MemoryStore) seedDefaults(adminUser, adminPass string) {
 		UpdatedAt:   now,
 	}
 
-	plan2ID := uuid.NewString()
-	s.plans[plan2ID] = &models.ChargePlan{
-		ID:                 plan2ID,
-		Name:               "VPN-Unlimited-FUP",
-		PlanType:           "unlimited",
-		Price:              290000,
-		TrafficLimitBytes:  0,
-		ValidityDays:       30,
-		ExpireMode:         "first_login",
-		DownloadKbps:       51200, // 50 Mbps
-		UploadKbps:         25600,
-		SimultaneousUse:    3,
-		InterimIntervalSec: 60,
-		Rules: models.ChargeRules{
-			DownloadMultiplier: 1.0,
-			UploadMultiplier:   1.0,
-			FUPEnabled:         true,
-			FUPThresholdBytes:  100 * 1024 * 1024 * 1024, // 100 GB FUP threshold
-			FUPDownloadKbps:    4096,                     // Drops to 4 Mbps via CoA
-			FUPUploadKbps:      2048,
-		},
-		Description: "سرویس نامحدود با سیاست مصرف منصفانه (کاهش سرعت خودکار با CoA بعد از ۱۰۰ گیگ)",
-		IsActive:    true,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+	// Default IBSng 1/3/6/12 Month Unlimited & Monthly/Total Traffic Groups
+	seedGroups := []models.UserGroup{
+		{Name: "1-Month-Unlimited", DurationValue: 1, DurationUnit: "months", ExpireMode: "first_login", TrafficMode: "unlimited", DownloadKbps: 20480, UploadKbps: 10240, BurstDownloadKbps: 30720, BurstUploadKbps: 15360, SimultaneousUse: intPtr(2), Price: 120000, Description: "گروه ۱ ماهه نامحدود"},
+		{Name: "3-Month-Unlimited", DurationValue: 3, DurationUnit: "months", ExpireMode: "first_login", TrafficMode: "unlimited", DownloadKbps: 20480, UploadKbps: 10240, SimultaneousUse: intPtr(2), Price: 320000, Description: "گروه ۳ ماهه نامحدود"},
+		{Name: "6-Month-Unlimited", DurationValue: 6, DurationUnit: "months", ExpireMode: "first_login", TrafficMode: "unlimited", DownloadKbps: 30720, UploadKbps: 15360, SimultaneousUse: intPtr(2), Price: 590000, Description: "گروه ۶ ماهه نامحدود"},
+		{Name: "12-Month-Unlimited", DurationValue: 12, DurationUnit: "months", ExpireMode: "first_login", TrafficMode: "unlimited", DownloadKbps: 51200, UploadKbps: 25600, SimultaneousUse: intPtr(3), Price: 990000, Description: "گروه ۱۲ ماهه نامحدود"},
+		{Name: "1-Month-50GB", DurationValue: 1, DurationUnit: "months", ExpireMode: "first_login", TrafficMode: "total", TotalTrafficBytes: 50 * 1024 * 1024 * 1024, DownloadKbps: 20480, UploadKbps: 10240, SimultaneousUse: intPtr(2), Price: 95000, Description: "گروه ۱ ماهه ۵۰ گیگ کل"},
+		{Name: "3-Month-50GB-Monthly", DurationValue: 3, DurationUnit: "months", ExpireMode: "first_login", TrafficMode: "monthly", MonthlyTrafficBytes: 50 * 1024 * 1024 * 1024, DownloadKbps: 20480, UploadKbps: 10240, SimultaneousUse: intPtr(2), Price: 260000, Description: "گروه ۳ ماهه با ۵۰ گیگ ماهانه (ریست خودکار)"},
+		{Name: "6-Month-100GB-Monthly", DurationValue: 6, DurationUnit: "months", ExpireMode: "first_login", TrafficMode: "monthly", MonthlyTrafficBytes: 100 * 1024 * 1024 * 1024, DownloadKbps: 30720, UploadKbps: 15360, SimultaneousUse: intPtr(2), Price: 490000, Description: "گروه ۶ ماهه با ۱۰۰ گیگ ماهانه"},
+		{Name: "12-Month-100GB-Monthly", DurationValue: 12, DurationUnit: "months", ExpireMode: "first_login", TrafficMode: "monthly", MonthlyTrafficBytes: 100 * 1024 * 1024 * 1024, DownloadKbps: 51200, UploadKbps: 25600, SimultaneousUse: intPtr(3), Price: 890000, Description: "گروه ۱۲ ماهه با ۱۰۰ گیگ ماهانه"},
+	}
+	var firstGroupID string
+	for i := range seedGroups {
+		g := seedGroups[i]
+		g.ID = uuid.NewString()
+		if i == 0 {
+			firstGroupID = g.ID
+			g.ChargePlanID = &plan1ID
+		}
+		g.IPPoolID = &poolID
+		g.OwnerAdminID = &adminID
+		g.InterimIntervalSec = 60
+		g.AllowedProtocols = []string{"l2tp", "pptp", "sstp", "openvpn", "ocserv", "wireguard"}
+		g.Attributes = map[string]string{}
+		g.CreatedAt, g.UpdatedAt = now, now
+		s.groups[g.ID] = &g
 	}
 
-	// Default Group
-	groupID := uuid.NewString()
-	s.groups[groupID] = &models.UserGroup{
-		ID:               groupID,
-		Name:             "MikroTik-VPN-Standard",
-		ChargePlanID:     &plan1ID,
-		IPPoolID:         &poolID,
-		OwnerAdminID:     &adminID,
-		AllowedRASIDs:    []string{},
-		AllowedProtocols: []string{"l2tp", "pptp", "sstp", "openvpn", "ocserv", "wireguard"},
-		Attributes:       map[string]string{},
-		Description:      "گروه پیش‌فرض سرویس‌های تونل و VPN میکروتیک",
-		CreatedAt:        now,
-		UpdatedAt:        now,
-	}
-
-	// Default Localhost MikroTik RAS (ready for radtest & real MikroTik testing)
 	rasID := uuid.NewString()
 	s.ras[rasID] = &models.RASDevice{
 		ID:               rasID,
@@ -169,15 +156,13 @@ func (s *MemoryStore) seedDefaults(adminUser, adminPass string) {
 		CoAEnabled:       true,
 		APIHost:          "127.0.0.1",
 		APIPort:          8728,
-		APIUseTLS:        false,
 		CustomAttributes: map[string]string{},
-		Description:      "روتر میکروتیک نمونه (برای تست لوکال با radtest و اتصال L2TP/PPTP/SSTP)",
+		Description:      "روتر میکروتیک نمونه",
 		IsActive:         true,
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
 
-	// Default Demo Subscriber
 	userID := uuid.NewString()
 	s.users[userID] = &models.User{
 		ID:                userID,
@@ -186,13 +171,14 @@ func (s *MemoryStore) seedDefaults(adminUser, adminPass string) {
 		FullName:          "کاربر تست VPN",
 		Email:             "demo@ibs-next.local",
 		Phone:             "09120000000",
-		GroupID:           &groupID,
+		GroupID:           &firstGroupID,
 		ChargePlanID:      &plan1ID,
 		OwnerAdminID:      &adminID,
 		Status:            "active",
+		TrafficMode:       "total",
 		CreditBalance:     150000,
 		TrafficLimitBytes: 50 * 1024 * 1024 * 1024,
-		TrafficUsedBytes:  1280 * 1024 * 1024, // 1.25 GB used
+		TrafficUsedBytes:  1280 * 1024 * 1024,
 		CustomAttributes:  map[string]string{},
 		Comment:           "اکانت آماده برای تست PAP / CHAP / MS-CHAPv2",
 		CreatedAt:         now,
@@ -203,6 +189,17 @@ func (s *MemoryStore) seedDefaults(adminUser, adminPass string) {
 func (s *MemoryStore) Close() {}
 
 // --- Admins ---
+func (s *MemoryStore) GetAdmin(_ context.Context, id string) (*models.Admin, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	a, ok := s.admins[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *a
+	return &cp, nil
+}
+
 func (s *MemoryStore) GetAdminByUsername(_ context.Context, username string) (*models.Admin, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -223,6 +220,7 @@ func (s *MemoryStore) ListAdmins(_ context.Context) ([]*models.Admin, error) {
 		cp := *a
 		out = append(out, &cp)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Username < out[j].Username })
 	return out, nil
 }
 
@@ -241,6 +239,30 @@ func (s *MemoryStore) CreateAdmin(_ context.Context, a *models.Admin) error {
 	a.CreatedAt, a.UpdatedAt = now, now
 	cp := *a
 	s.admins[a.ID] = &cp
+	return nil
+}
+
+func (s *MemoryStore) UpdateAdmin(_ context.Context, a *models.Admin) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex, ok := s.admins[a.ID]
+	if !ok {
+		return ErrNotFound
+	}
+	a.CreatedAt = ex.CreatedAt
+	a.UpdatedAt = time.Now()
+	if a.PasswordHash == "" {
+		a.PasswordHash = ex.PasswordHash
+	}
+	cp := *a
+	s.admins[a.ID] = &cp
+	return nil
+}
+
+func (s *MemoryStore) DeleteAdmin(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.admins, id)
 	return nil
 }
 
@@ -277,7 +299,6 @@ func (s *MemoryStore) FindRASByIPOrNASID(_ context.Context, ip, nasID string) (*
 			return &cp, nil
 		}
 	}
-	// Wildcard 0.0.0.0 RAS entry support for dynamic VPN nodes
 	for _, r := range s.ras {
 		if r.IPAddress == "0.0.0.0" {
 			cp := *r
@@ -331,9 +352,6 @@ func (s *MemoryStore) UpdateRAS(_ context.Context, r *models.RASDevice) error {
 func (s *MemoryStore) DeleteRAS(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.ras[id]; !ok {
-		return ErrNotFound
-	}
 	delete(s.ras, id)
 	return nil
 }
@@ -508,6 +526,18 @@ func (s *MemoryStore) GetGroup(_ context.Context, id string) (*models.UserGroup,
 	return &cp, nil
 }
 
+func (s *MemoryStore) GetGroupByName(_ context.Context, name string) (*models.UserGroup, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, g := range s.groups {
+		if strings.EqualFold(g.Name, name) {
+			cp := *g
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
 func (s *MemoryStore) CreateGroup(_ context.Context, g *models.UserGroup) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -518,6 +548,18 @@ func (s *MemoryStore) CreateGroup(_ context.Context, g *models.UserGroup) error 
 	}
 	if g.ID == "" {
 		g.ID = uuid.NewString()
+	}
+	if g.DurationUnit == "" {
+		g.DurationUnit = "months"
+	}
+	if g.ExpireMode == "" {
+		g.ExpireMode = "first_login"
+	}
+	if g.TrafficMode == "" {
+		g.TrafficMode = "unlimited"
+	}
+	if g.InterimIntervalSec <= 0 {
+		g.InterimIntervalSec = 60
 	}
 	now := time.Now()
 	g.CreatedAt, g.UpdatedAt = now, now
@@ -562,7 +604,8 @@ func (s *MemoryStore) ListUsers(_ context.Context, search, status, groupID strin
 		}
 		if q != "" && !strings.Contains(strings.ToLower(u.Username), q) &&
 			!strings.Contains(strings.ToLower(u.FullName), q) &&
-			!strings.Contains(strings.ToLower(u.Phone), q) {
+			!strings.Contains(strings.ToLower(u.Phone), q) &&
+			!strings.Contains(strings.ToLower(u.Comment), q) {
 			continue
 		}
 		cp := *u
@@ -609,8 +652,14 @@ func (s *MemoryStore) CreateUser(_ context.Context, u *models.User) error {
 	if u.Status == "" {
 		u.Status = "active"
 	}
+	if u.TrafficMode == "" {
+		u.TrafficMode = "inherit"
+	}
 	now := time.Now()
-	u.CreatedAt, u.UpdatedAt = now, now
+	if u.CreatedAt.IsZero() {
+		u.CreatedAt = now
+	}
+	u.UpdatedAt = now
 	cp := *u
 	s.users[u.ID] = &cp
 	return nil
@@ -636,28 +685,112 @@ func (s *MemoryStore) UpdateUser(_ context.Context, u *models.User) error {
 func (s *MemoryStore) DeleteUser(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.users[id]; !ok {
-		return ErrNotFound
-	}
 	delete(s.users, id)
 	return nil
 }
 
-func (s *MemoryStore) AddUserUsage(_ context.Context, userID string, deltaBytes int64, deltaSeconds int64) (*models.User, error) {
+func (s *MemoryStore) ResetUserMonthlyUsageIfDue(_ context.Context, userID string, now time.Time) (*models.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u, ok := s.users[userID]
 	if !ok {
 		return nil, ErrNotFound
 	}
+	if u.MonthlyResetAt == nil {
+		next := now.AddDate(0, 1, 0)
+		u.MonthlyResetAt = &next
+	} else if !now.Before(*u.MonthlyResetAt) {
+		next := *u.MonthlyResetAt
+		for !now.Before(next) {
+			next = next.AddDate(0, 1, 0)
+		}
+		u.MonthlyTrafficUsedBytes = 0
+		u.MonthlyResetAt = &next
+		u.UpdatedAt = now
+	}
+	cp := *u
+	return &cp, nil
+}
+
+func (s *MemoryStore) AddUserUsage(_ context.Context, userID string, deltaBytes int64, deltaSeconds int64, now time.Time) (*models.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	// Auto-reset monthly traffic counter if cycle boundary passed
+	if u.MonthlyResetAt == nil {
+		next := now.AddDate(0, 1, 0)
+		u.MonthlyResetAt = &next
+	} else if !now.Before(*u.MonthlyResetAt) {
+		next := *u.MonthlyResetAt
+		for !now.Before(next) {
+			next = next.AddDate(0, 1, 0)
+		}
+		u.MonthlyTrafficUsedBytes = 0
+		u.MonthlyResetAt = &next
+	}
 	if deltaBytes > 0 {
 		u.TrafficUsedBytes += deltaBytes
+		u.MonthlyTrafficUsedBytes += deltaBytes
 	}
 	if deltaSeconds > 0 {
 		u.TimeUsedSeconds += deltaSeconds
 	}
-	u.UpdatedAt = time.Now()
+	u.UpdatedAt = now
 	cp := *u
+	return &cp, nil
+}
+
+// --- Add User Saves ---
+func (s *MemoryStore) CreateAddUserSave(_ context.Context, save *models.AddUserSave) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if save.ID == "" {
+		save.ID = uuid.NewString()
+	}
+	if save.CreatedAt.IsZero() {
+		save.CreatedAt = time.Now()
+	}
+	for i := range save.Details {
+		if save.Details[i].ID == "" {
+			save.Details[i].ID = uuid.NewString()
+		}
+		save.Details[i].SaveID = save.ID
+	}
+	cp := *save
+	s.saves[save.ID] = &cp
+	return nil
+}
+
+func (s *MemoryStore) ListAddUserSaves(_ context.Context, limit int) ([]*models.AddUserSave, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 {
+		limit = 100
+	}
+	out := make([]*models.AddUserSave, 0, len(s.saves))
+	for _, sv := range s.saves {
+		cp := *sv
+		cp.Details = nil // list view omits heavy detail rows
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) GetAddUserSave(_ context.Context, id string) (*models.AddUserSave, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sv, ok := s.saves[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *sv
 	return &cp, nil
 }
 
@@ -746,7 +879,7 @@ func (s *MemoryStore) DeleteActiveSessionsByRAS(_ context.Context, rasID string)
 	return removed, nil
 }
 
-// --- Logs & Dashboard ---
+// --- Logs, Reports & Dashboard ---
 func (s *MemoryStore) AppendConnectionLog(_ context.Context, l *models.ConnectionLog) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -781,6 +914,36 @@ func (s *MemoryStore) ListConnectionLogs(_ context.Context, username string, lim
 	return out, nil
 }
 
+func (s *MemoryStore) ListUsageSummaries(_ context.Context, limit int) ([]*models.UsageSummary, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 {
+		limit = 100
+	}
+	agg := make(map[string]*models.UsageSummary)
+	for _, c := range s.connLogs {
+		u, ok := agg[c.Username]
+		if !ok {
+			u = &models.UsageSummary{Username: c.Username}
+			agg[c.Username] = u
+		}
+		u.SessionsCount++
+		u.TotalTimeSec += c.SessionTimeSec
+		u.TotalInput += c.InputOctets
+		u.TotalOutput += c.OutputOctets
+		u.TotalBytes += c.InputOctets + c.OutputOctets
+	}
+	out := make([]*models.UsageSummary, 0, len(agg))
+	for _, u := range agg {
+		out = append(out, u)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TotalBytes > out[j].TotalBytes })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (s *MemoryStore) AppendAuthLog(_ context.Context, l *models.AuthLog) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -792,9 +955,6 @@ func (s *MemoryStore) AppendAuthLog(_ context.Context, l *models.AuthLog) error 
 	}
 	cp := *l
 	s.authLogs = append([]*models.AuthLog{&cp}, s.authLogs...)
-	if len(s.authLogs) > 5000 {
-		s.authLogs = s.authLogs[:5000]
-	}
 	return nil
 }
 
@@ -852,22 +1012,127 @@ func (s *MemoryStore) ListCreditLogs(_ context.Context, username string, limit i
 	return out, nil
 }
 
+func (s *MemoryStore) AppendDepositLog(_ context.Context, l *models.DepositLog) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l.ID == "" {
+		l.ID = uuid.NewString()
+	}
+	if l.CreatedAt.IsZero() {
+		l.CreatedAt = time.Now()
+	}
+	cp := *l
+	s.depLogs = append([]*models.DepositLog{&cp}, s.depLogs...)
+	return nil
+}
+
+func (s *MemoryStore) ListDepositLogs(_ context.Context, adminUsername string, limit int) ([]*models.DepositLog, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	out := make([]*models.DepositLog, 0, limit)
+	for _, l := range s.depLogs {
+		if adminUsername != "" && !strings.EqualFold(l.AdminUsername, adminUsername) {
+			continue
+		}
+		cp := *l
+		out = append(out, &cp)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) AppendAuditLog(_ context.Context, l *models.AuditLog) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l.ID == "" {
+		l.ID = uuid.NewString()
+	}
+	if l.CreatedAt.IsZero() {
+		l.CreatedAt = time.Now()
+	}
+	cp := *l
+	s.auditLogs = append([]*models.AuditLog{&cp}, s.auditLogs...)
+	return nil
+}
+
+func (s *MemoryStore) ListAuditLogs(_ context.Context, limit int) ([]*models.AuditLog, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if len(s.auditLogs) < limit {
+		limit = len(s.auditLogs)
+	}
+	out := make([]*models.AuditLog, 0, limit)
+	for i := 0; i < limit; i++ {
+		cp := *s.auditLogs[i]
+		out = append(out, &cp)
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) CleanLogsBefore(_ context.Context, before time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removed int64
+	keepConn := s.connLogs[:0]
+	for _, c := range s.connLogs {
+		if c.StoppedAt.Before(before) {
+			removed++
+		} else {
+			keepConn = append(keepConn, c)
+		}
+	}
+	s.connLogs = keepConn
+
+	keepAuth := s.authLogs[:0]
+	for _, a := range s.authLogs {
+		if a.CreatedAt.Before(before) {
+			removed++
+		} else {
+			keepAuth = append(keepAuth, a)
+		}
+	}
+	s.authLogs = keepAuth
+	return removed, nil
+}
+
 func (s *MemoryStore) GetDashboardStats(_ context.Context) (*models.DashboardStats, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	st := &models.DashboardStats{
-		TotalUsers:     int64(len(s.users)),
-		OnlineSessions: int64(len(s.sessions)),
-		TotalRAS:       int64(len(s.ras)),
-		TotalGroups:    int64(len(s.groups)),
-		TotalPlans:     int64(len(s.plans)),
+		TotalUsers:       int64(len(s.users)),
+		OnlineSessions:   int64(len(s.sessions)),
+		TotalRAS:         int64(len(s.ras)),
+		TotalGroups:      int64(len(s.groups)),
+		TotalPlans:       int64(len(s.plans)),
+		TotalAdmins:      int64(len(s.admins)),
+		UsersByGroup:     make(map[string]int64),
+		OnlineByRAS:      make(map[string]int64),
+		OnlineByProtocol: make(map[string]int64),
 	}
 	for _, u := range s.users {
-		if u.Status == "active" {
+		switch u.Status {
+		case "active":
 			st.ActiveUsers++
-		} else if u.Status == "expired" {
+		case "expired":
 			st.ExpiredUsers++
+		case "locked", "disabled":
+			st.LockedUsers++
 		}
+		gName := "بدون گروه"
+		if u.GroupID != nil {
+			if g, ok := s.groups[*u.GroupID]; ok {
+				gName = g.Name
+			}
+		}
+		st.UsersByGroup[gName]++
 	}
 	for _, r := range s.ras {
 		if r.IsActive {
@@ -877,6 +1142,8 @@ func (s *MemoryStore) GetDashboardStats(_ context.Context) (*models.DashboardSta
 	for _, sess := range s.sessions {
 		st.LiveUploadBytes += sess.InputOctets
 		st.LiveDownloadBytes += sess.OutputOctets
+		st.OnlineByRAS[sess.RASName]++
+		st.OnlineByProtocol[sess.Protocol]++
 	}
 	cutoff := time.Now().Add(-24 * time.Hour)
 	for _, a := range s.authLogs {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/ibs-next/backend/internal/models"
 )
@@ -14,10 +15,13 @@ var (
 
 // Repository defines all persistence operations for IBS-Next (implemented by PostgresStore & MemoryStore).
 type Repository interface {
-	// Admins
+	// Admins & Resellers
+	GetAdmin(ctx context.Context, id string) (*models.Admin, error)
 	GetAdminByUsername(ctx context.Context, username string) (*models.Admin, error)
 	ListAdmins(ctx context.Context) ([]*models.Admin, error)
 	CreateAdmin(ctx context.Context, a *models.Admin) error
+	UpdateAdmin(ctx context.Context, a *models.Admin) error
+	DeleteAdmin(ctx context.Context, id string) error
 
 	// RAS / NAS Devices
 	ListRAS(ctx context.Context) ([]*models.RASDevice, error)
@@ -46,9 +50,10 @@ type Repository interface {
 	UpdatePlan(ctx context.Context, p *models.ChargePlan) error
 	DeletePlan(ctx context.Context, id string) error
 
-	// User Groups
+	// User Groups (IBSng 1/3/6/12m, Unlimited, Monthly/Total Traffic)
 	ListGroups(ctx context.Context) ([]*models.UserGroup, error)
 	GetGroup(ctx context.Context, id string) (*models.UserGroup, error)
+	GetGroupByName(ctx context.Context, name string) (*models.UserGroup, error)
 	CreateGroup(ctx context.Context, g *models.UserGroup) error
 	UpdateGroup(ctx context.Context, g *models.UserGroup) error
 	DeleteGroup(ctx context.Context, id string) error
@@ -60,7 +65,13 @@ type Repository interface {
 	CreateUser(ctx context.Context, u *models.User) error
 	UpdateUser(ctx context.Context, u *models.User) error
 	DeleteUser(ctx context.Context, id string) error
-	AddUserUsage(ctx context.Context, userID string, deltaBytes int64, deltaSeconds int64) (*models.User, error)
+	AddUserUsage(ctx context.Context, userID string, deltaBytes int64, deltaSeconds int64, now time.Time) (*models.User, error)
+	ResetUserMonthlyUsageIfDue(ctx context.Context, userID string, now time.Time) (*models.User, error)
+
+	// Add User Saves (IBSng Batch Creation History)
+	CreateAddUserSave(ctx context.Context, save *models.AddUserSave) error
+	ListAddUserSaves(ctx context.Context, limit int) ([]*models.AddUserSave, error)
+	GetAddUserSave(ctx context.Context, id string) (*models.AddUserSave, error)
 
 	// Active Sessions
 	ListActiveSessions(ctx context.Context) ([]*models.ActiveSession, error)
@@ -71,13 +82,19 @@ type Repository interface {
 	DeleteActiveSession(ctx context.Context, uniqueID string) error
 	DeleteActiveSessionsByRAS(ctx context.Context, rasID string) ([]*models.ActiveSession, error)
 
-	// Logs & Metrics
+	// Logs, Reports & Metrics
 	AppendConnectionLog(ctx context.Context, l *models.ConnectionLog) error
 	ListConnectionLogs(ctx context.Context, username string, limit int) ([]*models.ConnectionLog, error)
+	ListUsageSummaries(ctx context.Context, limit int) ([]*models.UsageSummary, error)
 	AppendAuthLog(ctx context.Context, l *models.AuthLog) error
 	ListAuthLogs(ctx context.Context, username string, limit int) ([]*models.AuthLog, error)
 	AppendCreditLog(ctx context.Context, l *models.CreditLog) error
 	ListCreditLogs(ctx context.Context, username string, limit int) ([]*models.CreditLog, error)
+	AppendDepositLog(ctx context.Context, l *models.DepositLog) error
+	ListDepositLogs(ctx context.Context, adminUsername string, limit int) ([]*models.DepositLog, error)
+	AppendAuditLog(ctx context.Context, l *models.AuditLog) error
+	ListAuditLogs(ctx context.Context, limit int) ([]*models.AuditLog, error)
+	CleanLogsBefore(ctx context.Context, before time.Time) (int64, error)
 	GetDashboardStats(ctx context.Context) (*models.DashboardStats, error)
 
 	Close()

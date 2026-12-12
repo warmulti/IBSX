@@ -16,10 +16,11 @@ import (
 	"github.com/ibs-next/backend/internal/store"
 )
 
-// EventHook receives real-time AAA notifications (e.g. for WebSocket broadcast to Admin UI).
+// EventHook receives real-time AAA notifications (e.g. for SSE broadcast to Admin UI).
 type EventHook func(eventType string, payload any)
 
-// Engine implements the complete IBSng-equivalent AAA, Charge Rule, FUP, and Accounting engine.
+// Engine implements the complete IBSng-equivalent AAA, Group-centric 1/3/6/12m duration,
+// Monthly Traffic auto-reset, Unlimited Traffic, FUP, and Accounting engine.
 type Engine struct {
 	Store   store.Repository
 	RAS     *ras.Manager
@@ -86,8 +87,11 @@ func (e *Engine) HandleAuth(ctx context.Context, dev *models.RASDevice, req *rad
 		return reject("User not found")
 	}
 
-	// 1. Account Status
+	// 1. Account Status & IBSng Lock check
 	if user.Status != "active" {
+		if user.Status == "locked" && user.LockReason != "" {
+			return reject("Account locked: " + user.LockReason)
+		}
 		return reject(fmt.Sprintf("Account status is %s", user.Status))
 	}
 
@@ -119,21 +123,14 @@ func (e *Engine) HandleAuth(ctx context.Context, dev *models.RASDevice, req *rad
 		return reject("Unsupported authentication method")
 	}
 
-	// 3. Load Group & Charge Plan for IBSng-style attribute inheritance
-	var grp *models.UserGroup
-	if user.GroupID != nil && *user.GroupID != "" {
-		grp, _ = e.Store.GetGroup(ctx, *user.GroupID)
+	now := time.Now()
+	// Reset monthly traffic counter if the user's monthly cycle rolled over
+	if refreshed, err := e.Store.ResetUserMonthlyUsageIfDue(ctx, user.ID, now); err == nil {
+		user = refreshed
 	}
-	var plan *models.ChargePlan
-	planID := ""
-	if user.ChargePlanID != nil && *user.ChargePlanID != "" {
-		planID = *user.ChargePlanID
-	} else if grp != nil && grp.ChargePlanID != nil && *grp.ChargePlanID != "" {
-		planID = *grp.ChargePlanID
-	}
-	if planID != "" {
-		plan, _ = e.Store.GetPlan(ctx, planID)
-	}
+
+	// 3. Load Group & Charge Plan for IBSng attribute inheritance
+	grp, plan := e.resolveGroupAndPlan(ctx, user)
 
 	// 4. Allowed RAS Restriction
 	allowedRAS := user.AllowedRASIDs
@@ -150,14 +147,14 @@ func (e *Engine) HandleAuth(ctx context.Context, dev *models.RASDevice, req *rad
 	}
 
 	// 6. Allowed Hours Rule
-	now := time.Now()
-	if plan != nil && plan.Rules.AllowedStartHour != nil && plan.Rules.AllowedEndHour != nil {
-		if !hourInWindow(now.Hour(), *plan.Rules.AllowedStartHour, *plan.Rules.AllowedEndHour) {
+	rules := effectiveRules(grp, plan)
+	if rules.AllowedStartHour != nil && rules.AllowedEndHour != nil {
+		if !hourInWindow(now.Hour(), *rules.AllowedStartHour, *rules.AllowedEndHour) {
 			return reject("Login outside allowed time window")
 		}
 	}
 
-	// 7. Expiration & First-Login Activation
+	// 7. Expiration & First-Login Activation (supports 1/3/6/12 month IBSng groups & user rel_exp overrides!)
 	if user.ExpiresAt != nil && now.After(*user.ExpiresAt) {
 		user.Status = "expired"
 		_ = e.Store.UpdateUser(ctx, user)
@@ -165,27 +162,34 @@ func (e *Engine) HandleAuth(ctx context.Context, dev *models.RASDevice, req *rad
 	}
 	if user.FirstLoginAt == nil {
 		user.FirstLoginAt = &now
-		if user.ExpiresAt == nil && plan != nil && plan.ExpireMode == "first_login" && plan.ValidityDays > 0 {
-			exp := now.Add(time.Duration(plan.ValidityDays) * 24 * time.Hour)
-			user.ExpiresAt = &exp
+		if user.MonthlyResetAt == nil {
+			nextMonth := now.AddDate(0, 1, 0)
+			user.MonthlyResetAt = &nextMonth
+		}
+		if user.ExpiresAt == nil {
+			if user.RelExpValue != nil && *user.RelExpValue > 0 && user.RelExpUnit != "" {
+				user.ExpiresAt = models.AddDuration(now, *user.RelExpValue, user.RelExpUnit)
+			} else if grp != nil && grp.ExpireMode == "first_login" && grp.DurationValue > 0 && grp.DurationUnit != "unlimited" {
+				user.ExpiresAt = models.AddDuration(now, grp.DurationValue, grp.DurationUnit)
+			} else if plan != nil && plan.ExpireMode == "first_login" && plan.ValidityDays > 0 {
+				exp := now.AddDate(0, 0, plan.ValidityDays)
+				user.ExpiresAt = &exp
+			}
 		}
 		_ = e.Store.UpdateUser(ctx, user)
 	}
 
-	// 8. Effective Quotas (Traffic & Time)
-	trafficLimit := user.TrafficLimitBytes
-	if trafficLimit <= 0 && plan != nil {
-		trafficLimit = plan.TrafficLimitBytes
-	}
-	var remainingBytes int64
-	if trafficLimit > 0 {
-		remainingBytes = trafficLimit - user.TrafficUsedBytes
-		if remainingBytes <= 0 {
-			return reject("Traffic quota exhausted")
-		}
+	// 8. Effective Traffic Quotas (Unlimited / Monthly Traffic / Total Traffic / Monthly + Total)
+	remainingBytes, trafficReject := evaluateTrafficQuota(user, grp, plan)
+	if trafficReject != "" {
+		return reject(trafficReject)
 	}
 
+	// Time quota & expiration timeout
 	timeLimit := user.TimeLimitSeconds
+	if timeLimit <= 0 && grp != nil && grp.TimeLimitSeconds > 0 {
+		timeLimit = grp.TimeLimitSeconds
+	}
 	if timeLimit <= 0 && plan != nil {
 		timeLimit = plan.TimeLimitSeconds
 	}
@@ -275,7 +279,6 @@ func (e *Engine) HandleAcct(ctx context.Context, dev *models.RASDevice, req *rad
 
 	switch statusType {
 	case dict.AcctStatusAccountingOn, dict.AcctStatusAccountingOff:
-		// RAS rebooted: cleanly close all open sessions for this RAS
 		closed, _ := e.Store.DeleteActiveSessionsByRAS(ctx, dev.ID)
 		for _, s := range closed {
 			_ = e.Store.AppendConnectionLog(ctx, sessionToCDR(s, "NAS-Reboot"))
@@ -368,8 +371,8 @@ func (e *Engine) processUsageUpdate(
 	}
 	sess.LastUpdateAt = now
 
-	// Apply IBSng Charge Rules (Download/Upload multipliers + Night-Free window)
 	var user *models.User
+	var grp *models.UserGroup
 	var plan *models.ChargePlan
 	if sess.UserID != "" {
 		user, _ = e.Store.GetUser(ctx, sess.UserID)
@@ -380,9 +383,10 @@ func (e *Engine) processUsageUpdate(
 		}
 	}
 	if user != nil {
-		plan = e.resolveUserPlan(ctx, user)
-		billedBytes := computeBilledBytes(deltaIn, deltaOut, plan, now)
-		updatedUser, uErr := e.Store.AddUserUsage(ctx, user.ID, billedBytes, deltaTime)
+		grp, plan = e.resolveGroupAndPlan(ctx, user)
+		rules := effectiveRules(grp, plan)
+		billedBytes := computeBilledBytes(deltaIn, deltaOut, rules, now)
+		updatedUser, uErr := e.Store.AddUserUsage(ctx, user.ID, billedBytes, deltaTime, now)
 		if uErr == nil {
 			user = updatedUser
 		}
@@ -397,12 +401,14 @@ func (e *Engine) processUsageUpdate(
 		return
 	}
 
-	// Check live FUP & Quota Exhaustion on Interim-Update
+	// Check live FUP & Monthly/Total Quota Exhaustion on Interim-Update
 	if user != nil {
-		if plan != nil && plan.Rules.FUPEnabled && plan.Rules.FUPThresholdBytes > 0 && !sess.FUPApplied &&
-			user.TrafficUsedBytes >= plan.Rules.FUPThresholdBytes && plan.Rules.FUPDownloadKbps > 0 {
+		rules := effectiveRules(grp, plan)
+		if rules.FUPEnabled && rules.FUPThresholdBytes > 0 && !sess.FUPApplied &&
+			(user.MonthlyTrafficUsedBytes >= rules.FUPThresholdBytes || user.TrafficUsedBytes >= rules.FUPThresholdBytes) &&
+			rules.FUPDownloadKbps > 0 {
 			sess.FUPApplied = true
-			sess.CurrentRateLimit = fmt.Sprintf("%dk/%dk (FUP)", plan.Rules.FUPUploadKbps, plan.Rules.FUPDownloadKbps)
+			sess.CurrentRateLimit = fmt.Sprintf("%dk/%dk (FUP)", rules.FUPUploadKbps, rules.FUPDownloadKbps)
 			go func(d *models.RASDevice, s *models.ActiveSession, down, up int) {
 				c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
@@ -411,10 +417,10 @@ func (e *Engine) processUsageUpdate(
 				} else {
 					log.Printf("[FUP] CoA speed drop applied for user=%s -> %dk/%dk", s.Username, up, down)
 				}
-			}(dev, sess, plan.Rules.FUPDownloadKbps, plan.Rules.FUPUploadKbps)
+			}(dev, sess, rules.FUPDownloadKbps, rules.FUPUploadKbps)
 		}
 
-		if shouldKick, reason := e.ShouldKickUser(user, plan, now); shouldKick {
+		if shouldKick, reason := e.ShouldKickUser(user, grp, plan, now); shouldKick {
 			log.Printf("[ACCT] Auto-kicking user=%q reason=%q", user.Username, reason)
 			go e.KickSession(context.Background(), sess, reason)
 		}
@@ -428,7 +434,6 @@ func (e *Engine) processUsageUpdate(
 func (e *Engine) KickSession(ctx context.Context, sess *models.ActiveSession, reason string) error {
 	dev, err := e.Store.GetRAS(ctx, sess.RASID)
 	if err != nil {
-		// Still remove local session if RAS record was deleted
 		_ = e.Store.DeleteActiveSession(ctx, sess.AcctUniqueID)
 		return err
 	}
@@ -438,7 +443,6 @@ func (e *Engine) KickSession(ctx context.Context, sess *models.ActiveSession, re
 		log.Printf("[KICK] disconnect error user=%q ras=%s: %v", sess.Username, dev.Name, err)
 		return err
 	}
-	// Cleanly close locally as well in case NAS doesn't echo Acct-Stop immediately
 	_ = e.Store.DeleteActiveSession(ctx, sess.AcctUniqueID)
 	cdr := sessionToCDR(sess, "Admin-Reset: "+reason)
 	_ = e.Store.AppendConnectionLog(ctx, cdr)
@@ -446,22 +450,21 @@ func (e *Engine) KickSession(ctx context.Context, sess *models.ActiveSession, re
 	return nil
 }
 
-// ShouldKickUser evaluates whether a currently online user has breached any IBSng limit.
-func (e *Engine) ShouldKickUser(u *models.User, plan *models.ChargePlan, now time.Time) (bool, string) {
+// ShouldKickUser evaluates whether an online user breached expiration, Monthly Traffic, Total Traffic, or Time limits.
+func (e *Engine) ShouldKickUser(u *models.User, grp *models.UserGroup, plan *models.ChargePlan, now time.Time) (bool, string) {
 	if u.Status != "active" {
 		return true, "account_" + u.Status
 	}
 	if u.ExpiresAt != nil && now.After(*u.ExpiresAt) {
 		return true, "expired"
 	}
-	trafficLimit := u.TrafficLimitBytes
-	if trafficLimit <= 0 && plan != nil {
-		trafficLimit = plan.TrafficLimitBytes
-	}
-	if trafficLimit > 0 && u.TrafficUsedBytes >= trafficLimit {
-		return true, "traffic_exhausted"
+	if _, reason := evaluateTrafficQuota(u, grp, plan); reason != "" {
+		return true, reason
 	}
 	timeLimit := u.TimeLimitSeconds
+	if timeLimit <= 0 && grp != nil && grp.TimeLimitSeconds > 0 {
+		timeLimit = grp.TimeLimitSeconds
+	}
 	if timeLimit <= 0 && plan != nil {
 		timeLimit = plan.TimeLimitSeconds
 	}
@@ -471,20 +474,94 @@ func (e *Engine) ShouldKickUser(u *models.User, plan *models.ChargePlan, now tim
 	return false, ""
 }
 
-func (e *Engine) resolveUserPlan(ctx context.Context, u *models.User) *models.ChargePlan {
-	if u.ChargePlanID != nil && *u.ChargePlanID != "" {
-		if p, err := e.Store.GetPlan(ctx, *u.ChargePlanID); err == nil {
-			return p
+// evaluateTrafficQuota resolves Unlimited vs Monthly Traffic vs Total Traffic limits.
+func evaluateTrafficQuota(u *models.User, grp *models.UserGroup, plan *models.ChargePlan) (remainingBytes int64, rejectReason string) {
+	mode := u.TrafficMode
+	if mode == "" || mode == "inherit" {
+		if grp != nil && grp.TrafficMode != "" {
+			mode = grp.TrafficMode
+		} else if u.MonthlyTrafficLimitBytes > 0 {
+			mode = "monthly"
+		} else if u.TrafficLimitBytes > 0 || (plan != nil && plan.TrafficLimitBytes > 0) {
+			mode = "total"
+		} else {
+			mode = "unlimited"
 		}
 	}
-	if u.GroupID != nil && *u.GroupID != "" {
-		if g, err := e.Store.GetGroup(ctx, *u.GroupID); err == nil && g.ChargePlanID != nil && *g.ChargePlanID != "" {
-			if p, err := e.Store.GetPlan(ctx, *g.ChargePlanID); err == nil {
-				return p
+
+	if mode == "unlimited" {
+		return 0, ""
+	}
+
+	var minRem int64 = -1
+
+	// Monthly traffic check (for 3/6/12-month monthly-traffic groups!)
+	if mode == "monthly" || mode == "monthly_and_total" {
+		mLimit := u.MonthlyTrafficLimitBytes
+		if mLimit <= 0 && grp != nil {
+			mLimit = grp.MonthlyTrafficBytes
+		}
+		if mLimit > 0 {
+			rem := mLimit - u.MonthlyTrafficUsedBytes
+			if rem <= 0 {
+				return 0, "Monthly traffic quota exhausted"
+			}
+			minRem = rem
+		}
+	}
+
+	// Total traffic check
+	if mode == "total" || mode == "monthly_and_total" {
+		tLimit := u.TrafficLimitBytes
+		if tLimit <= 0 && grp != nil && grp.TotalTrafficBytes > 0 {
+			tLimit = grp.TotalTrafficBytes
+		}
+		if tLimit <= 0 && plan != nil {
+			tLimit = plan.TrafficLimitBytes
+		}
+		if tLimit > 0 {
+			rem := tLimit - u.TrafficUsedBytes
+			if rem <= 0 {
+				return 0, "Total traffic quota exhausted"
+			}
+			if minRem < 0 || rem < minRem {
+				minRem = rem
 			}
 		}
 	}
-	return nil
+
+	if minRem < 0 {
+		return 0, ""
+	}
+	return minRem, ""
+}
+
+func (e *Engine) resolveGroupAndPlan(ctx context.Context, u *models.User) (*models.UserGroup, *models.ChargePlan) {
+	var grp *models.UserGroup
+	if u.GroupID != nil && *u.GroupID != "" {
+		grp, _ = e.Store.GetGroup(ctx, *u.GroupID)
+	}
+	var plan *models.ChargePlan
+	planID := ""
+	if u.ChargePlanID != nil && *u.ChargePlanID != "" {
+		planID = *u.ChargePlanID
+	} else if grp != nil && grp.ChargePlanID != nil && *grp.ChargePlanID != "" {
+		planID = *grp.ChargePlanID
+	}
+	if planID != "" {
+		plan, _ = e.Store.GetPlan(ctx, planID)
+	}
+	return grp, plan
+}
+
+func effectiveRules(g *models.UserGroup, p *models.ChargePlan) models.ChargeRules {
+	if p != nil && (p.Rules.NightFreeEnabled || p.Rules.FUPEnabled || p.Rules.DownloadMultiplier > 0 || p.Rules.AllowedStartHour != nil) {
+		return p.Rules
+	}
+	if g != nil {
+		return g.Rules
+	}
+	return models.ChargeRules{}
 }
 
 func (e *Engine) buildEffectivePolicy(ctx context.Context, u *models.User, g *models.UserGroup, p *models.ChargePlan, remBytes, remSec int64) ras.AccessPolicy {
@@ -495,6 +572,7 @@ func (e *Engine) buildEffectivePolicy(ctx context.Context, u *models.User, g *mo
 		StaticIP:           u.StaticIP,
 	}
 
+	// Base from Charge Plan
 	if p != nil {
 		pol.DownloadKbps = p.DownloadKbps
 		pol.UploadKbps = p.UploadKbps
@@ -506,15 +584,36 @@ func (e *Engine) buildEffectivePolicy(ctx context.Context, u *models.User, g *mo
 			pol.InterimIntervalSec = p.InterimIntervalSec
 		}
 		pol.ReplyAttributes = append(pol.ReplyAttributes, p.ReplyAttributes...)
+	}
 
-		// Apply FUP speeds immediately on login if already past threshold
-		if p.Rules.FUPEnabled && p.Rules.FUPThresholdBytes > 0 && u.TrafficUsedBytes >= p.Rules.FUPThresholdBytes {
-			if p.Rules.FUPDownloadKbps > 0 {
-				pol.DownloadKbps = p.Rules.FUPDownloadKbps
-			}
-			if p.Rules.FUPUploadKbps > 0 {
-				pol.UploadKbps = p.Rules.FUPUploadKbps
-			}
+	// Group overrides (if set on IBSng group)
+	if g != nil {
+		if g.DownloadKbps > 0 && pol.DownloadKbps == 0 {
+			pol.DownloadKbps = g.DownloadKbps
+		}
+		if g.UploadKbps > 0 && pol.UploadKbps == 0 {
+			pol.UploadKbps = g.UploadKbps
+		}
+		if g.BurstDownloadKbps > 0 && pol.BurstDownloadKbps == 0 {
+			pol.BurstDownloadKbps = g.BurstDownloadKbps
+		}
+		if g.BurstUploadKbps > 0 && pol.BurstUploadKbps == 0 {
+			pol.BurstUploadKbps = g.BurstUploadKbps
+		}
+		if g.InterimIntervalSec > 0 && pol.InterimIntervalSec == 60 {
+			pol.InterimIntervalSec = g.InterimIntervalSec
+		}
+	}
+
+	// FUP check on login
+	rules := effectiveRules(g, p)
+	if rules.FUPEnabled && rules.FUPThresholdBytes > 0 &&
+		(u.MonthlyTrafficUsedBytes >= rules.FUPThresholdBytes || u.TrafficUsedBytes >= rules.FUPThresholdBytes) {
+		if rules.FUPDownloadKbps > 0 {
+			pol.DownloadKbps = rules.FUPDownloadKbps
+		}
+		if rules.FUPUploadKbps > 0 {
+			pol.UploadKbps = rules.FUPUploadKbps
 		}
 	}
 
@@ -546,22 +645,18 @@ func (e *Engine) buildEffectivePolicy(ctx context.Context, u *models.User, g *mo
 	return pol
 }
 
-func computeBilledBytes(deltaIn, deltaOut int64, plan *models.ChargePlan, now time.Time) int64 {
-	if plan == nil {
-		return deltaIn + deltaOut
-	}
-	downMult := plan.Rules.DownloadMultiplier
-	upMult := plan.Rules.UploadMultiplier
+func computeBilledBytes(deltaIn, deltaOut int64, rules models.ChargeRules, now time.Time) int64 {
+	downMult := rules.DownloadMultiplier
+	upMult := rules.UploadMultiplier
 	if downMult <= 0 {
 		downMult = 1.0
 	}
 	if upMult <= 0 {
 		upMult = 1.0
 	}
-
 	total := float64(deltaOut)*downMult + float64(deltaIn)*upMult
-	if plan.Rules.NightFreeEnabled && hourInWindow(now.Hour(), plan.Rules.NightStartHour, plan.Rules.NightEndHour) {
-		total = total * plan.Rules.NightMultiplier
+	if rules.NightFreeEnabled && hourInWindow(now.Hour(), rules.NightStartHour, rules.NightEndHour) {
+		total = total * rules.NightMultiplier
 	}
 	if total < 0 {
 		return 0
@@ -576,7 +671,6 @@ func hourInWindow(hour, start, end int) bool {
 	if start < end {
 		return hour >= start && hour < end
 	}
-	// Overnight window (e.g. 23 -> 07)
 	return hour >= start || hour < end
 }
 

@@ -203,6 +203,82 @@ func TestEndToEndRADIUSAndBillingFlow(t *testing.T) {
 	}
 }
 
+func TestMonthlyTrafficAndUnlimitedGroupBilling(t *testing.T) {
+	ctx := context.Background()
+	repo := store.NewMemoryStore("admin", "admin123")
+	reg := dict.NewRegistry()
+	rasMgr := ras.NewManager(radius.NewCoAClient(time.Second), reg)
+	eng := billing.NewEngine(repo, rasMgr, reg)
+
+	rasList, _ := repo.ListRAS(ctx)
+	dev := rasList[0]
+
+	// 1. Test 3-Month Monthly-Traffic Group (50 GB/month)
+	grpMonthly, err := repo.GetGroupByName(ctx, "3-Month-50GB-Monthly")
+	if err != nil {
+		t.Fatalf("missing seeded 3-Month-50GB-Monthly group: %v", err)
+	}
+	uMonthly := &models.User{
+		Username:                "monthly_user",
+		PasswordPlain:           "pass123",
+		GroupID:                 &grpMonthly.ID,
+		Status:                  "active",
+		TrafficMode:             "inherit",
+		MonthlyTrafficUsedBytes: 51 * 1024 * 1024 * 1024, // 51 GB > 50 GB monthly cap
+	}
+	nextMonth := time.Now().AddDate(0, 1, 0)
+	uMonthly.MonthlyResetAt = &nextMonth
+	_ = repo.CreateUser(ctx, uMonthly)
+
+	var reqAuth [16]byte
+	_, _ = rand.Read(reqAuth[:])
+	mkPAP := func(user, pass string) *radius.Packet {
+		p := &radius.Packet{Code: radius.CodeAccessRequest, Identifier: 1, Authenticator: reqAuth, Secret: []byte("testing123")}
+		p.AddString(dict.AttrUserName, user)
+		p.AddAttr(dict.AttrUserPassword, radius.EncryptPAPPassword(pass, []byte("testing123"), reqAuth))
+		return p
+	}
+
+	// Should reject because monthly traffic is exhausted
+	resp := eng.HandleAuth(ctx, dev, mkPAP("monthly_user", "pass123"))
+	if resp.Code != radius.CodeAccessReject || !strings.Contains(resp.GetString(dict.AttrReplyMessage), "Monthly traffic") {
+		t.Fatalf("expected Monthly traffic reject, got code=%d msg=%q", resp.Code, resp.GetString(dict.AttrReplyMessage))
+	}
+
+	// Simulate next monthly billing cycle arriving (MonthlyResetAt in the past) -> auto resets to 0 & accepts!
+	past := time.Now().Add(-1 * time.Hour)
+	uMonthly.MonthlyResetAt = &past
+	_ = repo.UpdateUser(ctx, uMonthly)
+	resp = eng.HandleAuth(ctx, dev, mkPAP("monthly_user", "pass123"))
+	if resp.Code != radius.CodeAccessAccept {
+		t.Fatalf("expected Access-Accept after monthly cycle auto-reset, got code=%d msg=%q", resp.Code, resp.GetString(dict.AttrReplyMessage))
+	}
+	// Verify 3-month expiration was automatically set on first login
+	refreshed, _ := repo.GetUserByUsername(ctx, "monthly_user")
+	if refreshed.ExpiresAt == nil || refreshed.ExpiresAt.Before(time.Now().AddDate(0, 2, 20)) {
+		t.Fatalf("expected ~3-month expiration on first login, got %v", refreshed.ExpiresAt)
+	}
+
+	// 2. Test 12-Month Unlimited Traffic Group (allows login even with 500 GB used!)
+	grpUnlim, err := repo.GetGroupByName(ctx, "12-Month-Unlimited")
+	if err != nil {
+		t.Fatalf("missing seeded 12-Month-Unlimited group: %v", err)
+	}
+	uUnlim := &models.User{
+		Username:         "unlim_user",
+		PasswordPlain:    "pass123",
+		GroupID:          &grpUnlim.ID,
+		Status:           "active",
+		TrafficMode:      "inherit",
+		TrafficUsedBytes: 500 * 1024 * 1024 * 1024, // 500 GB already used
+	}
+	_ = repo.CreateUser(ctx, uUnlim)
+	respUnlim := eng.HandleAuth(ctx, dev, mkPAP("unlim_user", "pass123"))
+	if respUnlim.Code != radius.CodeAccessAccept {
+		t.Fatalf("expected Access-Accept for Unlimited group user, got code=%d msg=%q", respUnlim.Code, respUnlim.GetString(dict.AttrReplyMessage))
+	}
+}
+
 func sendUDP(t *testing.T, addr string, pkt *radius.Packet) *radius.Packet {
 	t.Helper()
 	raw, err := pkt.Encode()

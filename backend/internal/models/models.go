@@ -7,14 +7,17 @@ import (
 // Admin represents a system administrator, operator, or reseller (IBSng multi-admin RBAC).
 type Admin struct {
 	ID             string    `json:"id"`
+	LegacyIBSngID  *int      `json:"legacy_ibsng_id,omitempty"`
 	Username       string    `json:"username"`
 	PasswordHash   string    `json:"-"`
+	PasswordPlain  string    `json:"password,omitempty"` // Only accepted on create/update requests
 	FullName       string    `json:"full_name"`
 	Role           string    `json:"role"` // superadmin, admin, reseller, operator
 	ParentID       *string   `json:"parent_id,omitempty"`
 	DepositBalance float64   `json:"deposit_balance"`
 	DepositLimit   float64   `json:"deposit_limit"`
 	Permissions    []string  `json:"permissions"`
+	Comment        string    `json:"comment"`
 	IsActive       bool      `json:"is_active"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
@@ -35,10 +38,11 @@ type VSADictionaryEntry struct {
 // RASDevice represents any NAS/RAS (MikroTik, Cisco, Juniper, Huawei, OpenVPN, Ocserv, WireGuard, Generic).
 type RASDevice struct {
 	ID               string            `json:"id"`
+	LegacyIBSngID    *int              `json:"legacy_ibsng_id,omitempty"`
 	Name             string            `json:"name"`
 	IPAddress        string            `json:"ip_address"`
 	NASIdentifier    string            `json:"nas_identifier"`
-	Vendor           string            `json:"vendor"` // mikrotik, cisco, juniper, huawei, accel_ppp, coovachilli, openvpn, ocserv, wireguard, generic
+	Vendor           string            `json:"vendor"`
 	RadiusSecret     string            `json:"radius_secret"`
 	CoAPort          int               `json:"coa_port"`
 	CoAEnabled       bool              `json:"coa_enabled"`
@@ -58,33 +62,34 @@ type RASDevice struct {
 
 // IPPool defines an IP address pool (managed locally or referenced via Framed-Pool on RAS).
 type IPPool struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	StartIP      string    `json:"start_ip"`
-	EndIP        string    `json:"end_ip"`
-	Gateway      string    `json:"gateway,omitempty"`
-	DNSPrimary   string    `json:"dns_primary,omitempty"`
-	DNSSecondary string    `json:"dns_secondary,omitempty"`
-	RASPoolName  string    `json:"ras_pool_name"`
-	Description  string    `json:"description"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID            string    `json:"id"`
+	LegacyIBSngID *int      `json:"legacy_ibsng_id,omitempty"`
+	Name          string    `json:"name"`
+	StartIP       string    `json:"start_ip"`
+	EndIP         string    `json:"end_ip"`
+	Gateway       string    `json:"gateway,omitempty"`
+	DNSPrimary    string    `json:"dns_primary,omitempty"`
+	DNSSecondary  string    `json:"dns_secondary,omitempty"`
+	RASPoolName   string    `json:"ras_pool_name"`
+	Description   string    `json:"description"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // ReplyAttribute is an extra RADIUS attribute sent in Access-Accept.
 type ReplyAttribute struct {
-	Vendor string `json:"vendor,omitempty"` // empty for standard RFC attribute
+	Vendor string `json:"vendor,omitempty"`
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 }
 
 // ChargeRules captures advanced IBSng billing rules (night-free, FUP, multipliers, allowed hours).
 type ChargeRules struct {
-	DownloadMultiplier float64 `json:"download_multiplier,omitempty"` // default 1.0
-	UploadMultiplier   float64 `json:"upload_multiplier,omitempty"`   // default 1.0
+	DownloadMultiplier float64 `json:"download_multiplier,omitempty"`
+	UploadMultiplier   float64 `json:"upload_multiplier,omitempty"`
 	NightFreeEnabled   bool    `json:"night_free_enabled,omitempty"`
-	NightStartHour     int     `json:"night_start_hour,omitempty"`    // e.g. 2 (02:00)
-	NightEndHour       int     `json:"night_end_hour,omitempty"`      // e.g. 7 (07:00)
-	NightMultiplier    float64 `json:"night_multiplier,omitempty"`    // e.g. 0.0 (free) or 0.5 (half)
+	NightStartHour     int     `json:"night_start_hour,omitempty"`
+	NightEndHour       int     `json:"night_end_hour,omitempty"`
+	NightMultiplier    float64 `json:"night_multiplier,omitempty"`
 	FUPEnabled         bool    `json:"fup_enabled,omitempty"`
 	FUPThresholdBytes  int64   `json:"fup_threshold_bytes,omitempty"`
 	FUPDownloadKbps    int     `json:"fup_download_kbps,omitempty"`
@@ -96,6 +101,7 @@ type ChargeRules struct {
 // ChargePlan represents an IBSng Charge / Tariff Plan.
 type ChargePlan struct {
 	ID                 string           `json:"id"`
+	LegacyIBSngID      *int             `json:"legacy_ibsng_id,omitempty"`
 	Name               string           `json:"name"`
 	PlanType           string           `json:"plan_type"` // volume, time, unlimited, hybrid, credit
 	Price              float64          `json:"price"`
@@ -119,53 +125,121 @@ type ChargePlan struct {
 	UpdatedAt          time.Time        `json:"updated_at"`
 }
 
-// UserGroup implements IBSng group-level defaults inherited by users.
+// UserGroup implements complete IBSng Group attributes:
+// 1/3/6/12 month (or custom) duration + unlimited / monthly / total traffic + speed + IP pool + RAS rules.
 type UserGroup struct {
-	ID               string            `json:"id"`
-	Name             string            `json:"name"`
-	ChargePlanID     *string           `json:"charge_plan_id,omitempty"`
-	IPPoolID         *string           `json:"ip_pool_id,omitempty"`
-	OwnerAdminID     *string           `json:"owner_admin_id,omitempty"`
-	SimultaneousUse  *int              `json:"simultaneous_use,omitempty"`
-	AllowedRASIDs    []string          `json:"allowed_ras_ids"`
-	AllowedProtocols []string          `json:"allowed_protocols"`
-	Attributes       map[string]string `json:"attributes"`
-	Description      string            `json:"description"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
+	ID                  string            `json:"id"`
+	LegacyIBSngID       *int              `json:"legacy_ibsng_id,omitempty"`
+	Name                string            `json:"name"`
+	ChargePlanID        *string           `json:"charge_plan_id,omitempty"`
+	IPPoolID            *string           `json:"ip_pool_id,omitempty"`
+	OwnerAdminID        *string           `json:"owner_admin_id,omitempty"`
+	DurationValue       int               `json:"duration_value"`        // e.g. 1, 3, 6, 12
+	DurationUnit        string            `json:"duration_unit"`         // hours, days, months, years, unlimited
+	ExpireMode          string            `json:"expire_mode"`           // first_login, fixed_date, never
+	TrafficMode         string            `json:"traffic_mode"`          // unlimited, total, monthly, monthly_and_total
+	MonthlyTrafficBytes int64             `json:"monthly_traffic_bytes"` // resets every 30 days
+	TotalTrafficBytes   int64             `json:"total_traffic_bytes"`   // total account byte limit
+	TimeLimitSeconds    int64             `json:"time_limit_seconds"`
+	DownloadKbps        int               `json:"download_kbps"`
+	UploadKbps          int               `json:"upload_kbps"`
+	BurstDownloadKbps   int               `json:"burst_download_kbps"`
+	BurstUploadKbps     int               `json:"burst_upload_kbps"`
+	SimultaneousUse     *int              `json:"simultaneous_use,omitempty"`
+	Price               float64           `json:"price"`
+	InterimIntervalSec  int               `json:"interim_interval_sec"`
+	Rules               ChargeRules       `json:"rules"`
+	AllowedRASIDs       []string          `json:"allowed_ras_ids"`
+	AllowedProtocols    []string          `json:"allowed_protocols"`
+	Attributes          map[string]string `json:"attributes"`
+	Description         string            `json:"description"`
+	CreatedAt           time.Time         `json:"created_at"`
+	UpdatedAt           time.Time         `json:"updated_at"`
 }
 
-// User represents a subscriber account (VPN/PPP/Hotspot/etc.).
+// AddDuration adds a relative duration (1/3/6/12 months, days, hours, years) to a base timestamp.
+func AddDuration(base time.Time, value int, unit string) *time.Time {
+	if value <= 0 || unit == "" || unit == "unlimited" || unit == "never" {
+		return nil
+	}
+	var exp time.Time
+	switch unit {
+	case "hours", "hour", "Hours":
+		exp = base.Add(time.Duration(value) * time.Hour)
+	case "days", "day", "Days":
+		exp = base.AddDate(0, 0, value)
+	case "months", "month", "Months":
+		exp = base.AddDate(0, value, 0)
+	case "years", "year", "Years":
+		exp = base.AddDate(value, 0, 0)
+	default:
+		exp = base.AddDate(0, value, 0)
+	}
+	return &exp
+}
+
+// User represents a subscriber account with full IBSng fields (Monthly + Total + Unlimited traffic, Group inheritance).
 type User struct {
-	ID                string            `json:"id"`
-	Username          string            `json:"username"`
-	PasswordPlain     string            `json:"password_plain,omitempty"`
-	FullName          string            `json:"full_name"`
-	Email             string            `json:"email"`
-	Phone             string            `json:"phone"`
-	GroupID           *string           `json:"group_id,omitempty"`
-	ChargePlanID      *string           `json:"charge_plan_id,omitempty"`
-	OwnerAdminID      *string           `json:"owner_admin_id,omitempty"`
-	Status            string            `json:"status"` // active, disabled, expired, locked
-	CreditBalance     float64           `json:"credit_balance"`
-	TrafficLimitBytes int64             `json:"traffic_limit_bytes"`
-	TrafficUsedBytes  int64             `json:"traffic_used_bytes"`
-	TimeLimitSeconds  int64             `json:"time_limit_seconds"`
-	TimeUsedSeconds   int64             `json:"time_used_seconds"`
-	FirstLoginAt      *time.Time        `json:"first_login_at,omitempty"`
-	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
-	SimultaneousUse   *int              `json:"simultaneous_use,omitempty"`
-	DownloadKbps      *int              `json:"download_kbps,omitempty"`
-	UploadKbps        *int              `json:"upload_kbps,omitempty"`
-	StaticIP          string            `json:"static_ip,omitempty"`
-	IPPoolID          *string           `json:"ip_pool_id,omitempty"`
-	MACBinding        string            `json:"mac_binding,omitempty"`
-	AllowedRASIDs     []string          `json:"allowed_ras_ids,omitempty"`
-	AllowedProtocols  []string          `json:"allowed_protocols,omitempty"`
-	CustomAttributes  map[string]string `json:"custom_attributes"`
-	Comment           string            `json:"comment"`
-	CreatedAt         time.Time         `json:"created_at"`
-	UpdatedAt         time.Time         `json:"updated_at"`
+	ID                       string            `json:"id"`
+	LegacyIBSngID            *int              `json:"legacy_ibsng_id,omitempty"`
+	Username                 string            `json:"username"`
+	PasswordPlain            string            `json:"password_plain,omitempty"`
+	FullName                 string            `json:"full_name"`
+	Email                    string            `json:"email"`
+	Phone                    string            `json:"phone"`
+	GroupID                  *string           `json:"group_id,omitempty"`
+	ChargePlanID             *string           `json:"charge_plan_id,omitempty"`
+	OwnerAdminID             *string           `json:"owner_admin_id,omitempty"`
+	Status                   string            `json:"status"` // active, disabled, expired, locked
+	LockReason               string            `json:"lock_reason,omitempty"`
+	CreditBalance            float64           `json:"credit_balance"`
+	TrafficMode              string            `json:"traffic_mode"` // inherit, unlimited, total, monthly, monthly_and_total
+	TrafficLimitBytes        int64             `json:"traffic_limit_bytes"`
+	TrafficUsedBytes         int64             `json:"traffic_used_bytes"`
+	MonthlyTrafficLimitBytes int64             `json:"monthly_traffic_limit_bytes"`
+	MonthlyTrafficUsedBytes  int64             `json:"monthly_traffic_used_bytes"`
+	MonthlyResetAt           *time.Time        `json:"monthly_reset_at,omitempty"`
+	TimeLimitSeconds         int64             `json:"time_limit_seconds"`
+	TimeUsedSeconds          int64             `json:"time_used_seconds"`
+	RelExpValue              *int              `json:"rel_exp_value,omitempty"`
+	RelExpUnit               string            `json:"rel_exp_unit,omitempty"`
+	FirstLoginAt             *time.Time        `json:"first_login_at,omitempty"`
+	ExpiresAt                *time.Time        `json:"expires_at,omitempty"`
+	SimultaneousUse          *int              `json:"simultaneous_use,omitempty"`
+	DownloadKbps             *int              `json:"download_kbps,omitempty"`
+	UploadKbps               *int              `json:"upload_kbps,omitempty"`
+	StaticIP                 string            `json:"static_ip,omitempty"`
+	IPPoolID                 *string           `json:"ip_pool_id,omitempty"`
+	MACBinding               string            `json:"mac_binding,omitempty"`
+	AllowedRASIDs            []string          `json:"allowed_ras_ids,omitempty"`
+	AllowedProtocols         []string          `json:"allowed_protocols,omitempty"`
+	CustomAttributes         map[string]string `json:"custom_attributes"`
+	Comment                  string            `json:"comment"`
+	CreatedAt                time.Time         `json:"created_at"`
+	UpdatedAt                time.Time         `json:"updated_at"`
+}
+
+// AddUserSave records an IBSng batch user creation event ("Add User Saves").
+type AddUserSave struct {
+	ID            string              `json:"id"`
+	LegacyIBSngID *int                `json:"legacy_ibsng_id,omitempty"`
+	AdminID       string              `json:"admin_id"`
+	AdminUsername string              `json:"admin_username"`
+	GroupID       *string             `json:"group_id,omitempty"`
+	GroupName     string              `json:"group_name"`
+	UserCount     int                 `json:"user_count"`
+	Comment       string              `json:"comment"`
+	CreatedAt     time.Time           `json:"created_at"`
+	Details       []AddUserSaveDetail `json:"details,omitempty"`
+}
+
+// AddUserSaveDetail stores each generated username/password pair in a batch save.
+type AddUserSaveDetail struct {
+	ID            string `json:"id"`
+	SaveID        string `json:"save_id"`
+	UserID        string `json:"user_id"`
+	Username      string `json:"username"`
+	PasswordPlain string `json:"password_plain"`
 }
 
 // ActiveSession tracks a currently connected user session.
@@ -186,8 +260,8 @@ type ActiveSession struct {
 	StartedAt        time.Time `json:"started_at"`
 	LastUpdateAt     time.Time `json:"last_update_at"`
 	SessionTimeSec   int64     `json:"session_time_sec"`
-	InputOctets      int64     `json:"input_octets"`  // Upload from user
-	OutputOctets     int64     `json:"output_octets"` // Download to user
+	InputOctets      int64     `json:"input_octets"`
+	OutputOctets     int64     `json:"output_octets"`
 	CurrentRateLimit string    `json:"current_rate_limit"`
 	FUPApplied       bool      `json:"fup_applied"`
 }
@@ -222,8 +296,8 @@ type AuthLog struct {
 	RASName          string    `json:"ras_name"`
 	NASIPAddress     string    `json:"nas_ip_address"`
 	CallingStationID string    `json:"calling_station_id"`
-	AuthMethod       string    `json:"auth_method"` // PAP, CHAP, MS-CHAPv1, MS-CHAPv2
-	Result           string    `json:"result"`      // ACCEPT, REJECT
+	AuthMethod       string    `json:"auth_method"`
+	Result           string    `json:"result"`
 	RejectReason     string    `json:"reject_reason"`
 	CreatedAt        time.Time `json:"created_at"`
 }
@@ -243,18 +317,59 @@ type CreditLog struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-// DashboardStats summarizes real-time system health for the admin dashboard.
+// DepositLog tracks admin/reseller wallet deposit changes.
+type DepositLog struct {
+	ID            string    `json:"id"`
+	AdminID       string    `json:"admin_id"`
+	AdminUsername string    `json:"admin_username"`
+	ActorUsername string    `json:"actor_username"`
+	Action        string    `json:"action"`
+	DeltaDeposit  float64   `json:"delta_deposit"`
+	BalanceAfter  float64   `json:"balance_after"`
+	Comment       string    `json:"comment"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// AuditLog tracks administrative operations (IBSng User Audit Logs).
+type AuditLog struct {
+	ID            string            `json:"id"`
+	AdminID       string            `json:"admin_id"`
+	AdminUsername string            `json:"admin_username"`
+	Action        string            `json:"action"`
+	EntityType    string            `json:"entity_type"`
+	EntityID      string            `json:"entity_id"`
+	Details       map[string]string `json:"details"`
+	IPAddress     string            `json:"ip_address"`
+	CreatedAt     time.Time         `json:"created_at"`
+}
+
+// UsageSummary aggregates usage per user for IBSng "Connection Usages" report.
+type UsageSummary struct {
+	Username       string `json:"username"`
+	SessionsCount  int64  `json:"sessions_count"`
+	TotalTimeSec   int64  `json:"total_time_sec"`
+	TotalInput     int64  `json:"total_input_bytes"`
+	TotalOutput    int64  `json:"total_output_bytes"`
+	TotalBytes     int64  `json:"total_bytes"`
+}
+
+// DashboardStats summarizes real-time system health for the admin dashboard & graphs.
 type DashboardStats struct {
-	TotalUsers        int64 `json:"total_users"`
-	ActiveUsers       int64 `json:"active_users"`
-	ExpiredUsers      int64 `json:"expired_users"`
-	OnlineSessions    int64 `json:"online_sessions"`
-	TotalRAS          int64 `json:"total_ras"`
-	ActiveRAS         int64 `json:"active_ras"`
-	TotalGroups       int64 `json:"total_groups"`
-	TotalPlans        int64 `json:"total_plans"`
-	RecentAuthAccepts int64 `json:"recent_auth_accepts"`
-	RecentAuthRejects int64 `json:"recent_auth_rejects"`
-	LiveUploadBytes   int64 `json:"live_upload_bytes"`
-	LiveDownloadBytes int64 `json:"live_download_bytes"`
+	TotalUsers        int64            `json:"total_users"`
+	ActiveUsers       int64            `json:"active_users"`
+	ExpiredUsers      int64            `json:"expired_users"`
+	LockedUsers       int64            `json:"locked_users"`
+	OnlineSessions    int64            `json:"online_sessions"`
+	TotalRAS          int64            `json:"total_ras"`
+	ActiveRAS         int64            `json:"active_ras"`
+	TotalGroups       int64            `json:"total_groups"`
+	TotalPlans        int64            `json:"total_plans"`
+	TotalAdmins       int64            `json:"total_admins"`
+	RecentAuthAccepts int64            `json:"recent_auth_accepts"`
+	RecentAuthRejects int64            `json:"recent_auth_rejects"`
+	LiveUploadBytes   int64            `json:"live_upload_bytes"`
+	LiveDownloadBytes int64            `json:"live_download_bytes"`
+	UsersByGroup      map[string]int64 `json:"users_by_group"`
+	OnlineByRAS       map[string]int64 `json:"online_by_ras"`
+	OnlineByProtocol  map[string]int64 `json:"online_by_protocol"`
 }

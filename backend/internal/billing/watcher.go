@@ -62,8 +62,8 @@ func (w *Watcher) sweep(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		plan := w.Engine.resolveUserPlan(ctx, user)
-		if shouldKick, reason := w.Engine.ShouldKickUser(user, plan, now); shouldKick {
+		grp, plan := w.Engine.resolveGroupAndPlan(ctx, user)
+		if shouldKick, reason := w.Engine.ShouldKickUser(user, grp, plan, now); shouldKick {
 			log.Printf("[WATCHER] kicking user=%q reason=%s", user.Username, reason)
 			kickCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			_ = w.Engine.KickSession(kickCtx, sess, reason)

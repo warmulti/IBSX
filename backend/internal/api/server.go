@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/ibs-next/backend/internal/billing"
+	"github.com/ibs-next/backend/internal/ibsngimport"
 	"github.com/ibs-next/backend/internal/models"
 	"github.com/ibs-next/backend/internal/radius/dict"
 	"github.com/ibs-next/backend/internal/ras"
@@ -66,16 +69,28 @@ func (s *Server) BroadcastEvent(eventType string, payload any) {
 	}
 }
 
+func (s *Server) audit(r *http.Request, action, entityType, entityID string, details map[string]string) {
+	c := getClaims(r)
+	_ = s.Store.AppendAuditLog(r.Context(), &models.AuditLog{
+		AdminID:       c.AdminID,
+		AdminUsername: c.Username,
+		Action:        action,
+		EntityType:    entityType,
+		EntityID:      entityID,
+		Details:       details,
+		IPAddress:     r.RemoteAddr,
+		CreatedAt:     time.Now(),
+	})
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// Public endpoints
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "ibs-next", "time": time.Now()})
 	})
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 
-	// Protected API routes
 	authed := func(h http.HandlerFunc) http.HandlerFunc {
 		return s.authMiddleware(h)
 	}
@@ -84,20 +99,34 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/dashboard/stats", authed(s.handleDashboardStats))
 	mux.HandleFunc("GET /api/v1/events/stream", authed(s.handleSSE))
 
-	// Users
+	// Users + IBSng User Info, Batch Create & Add User Saves
 	mux.HandleFunc("GET /api/v1/users", authed(s.handleListUsers))
 	mux.HandleFunc("POST /api/v1/users", authed(s.handleCreateUser))
+	mux.HandleFunc("POST /api/v1/users/batch", authed(s.handleBatchCreateUsers))
+	mux.HandleFunc("GET /api/v1/users/lookup/{username}", authed(s.handleUserInfoByUsername))
 	mux.HandleFunc("GET /api/v1/users/{id}", authed(s.handleGetUser))
 	mux.HandleFunc("PUT /api/v1/users/{id}", authed(s.handleUpdateUser))
 	mux.HandleFunc("DELETE /api/v1/users/{id}", authed(s.handleDeleteUser))
 	mux.HandleFunc("POST /api/v1/users/{id}/recharge", authed(s.handleRechargeUser))
+	mux.HandleFunc("POST /api/v1/users/{id}/lock", authed(s.handleLockUser))
+	mux.HandleFunc("POST /api/v1/users/{id}/reset-monthly", authed(s.handleResetMonthly))
 	mux.HandleFunc("POST /api/v1/users/{id}/kick", authed(s.handleKickUser))
 
-	// Groups
+	mux.HandleFunc("GET /api/v1/user-saves", authed(s.handleListUserSaves))
+	mux.HandleFunc("GET /api/v1/user-saves/{id}", authed(s.handleGetUserSave))
+
+	// Groups (1/3/6/12 Month, Unlimited, Monthly/Total Traffic)
 	mux.HandleFunc("GET /api/v1/groups", authed(s.handleListGroups))
 	mux.HandleFunc("POST /api/v1/groups", authed(s.handleCreateGroup))
 	mux.HandleFunc("PUT /api/v1/groups/{id}", authed(s.handleUpdateGroup))
 	mux.HandleFunc("DELETE /api/v1/groups/{id}", authed(s.handleDeleteGroup))
+
+	// Admins & Resellers
+	mux.HandleFunc("GET /api/v1/admins", authed(s.handleListAdmins))
+	mux.HandleFunc("POST /api/v1/admins", authed(s.handleCreateAdmin))
+	mux.HandleFunc("PUT /api/v1/admins/{id}", authed(s.handleUpdateAdmin))
+	mux.HandleFunc("DELETE /api/v1/admins/{id}", authed(s.handleDeleteAdmin))
+	mux.HandleFunc("POST /api/v1/admins/{id}/deposit", authed(s.handleChangeDeposit))
 
 	// Charge Plans
 	mux.HandleFunc("GET /api/v1/plans", authed(s.handleListPlans))
@@ -129,10 +158,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/sessions/{id}/kick", authed(s.handleKickSession))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/rate-limit", authed(s.handleChangeSessionRate))
 
-	// Logs
+	// Reports & Logs
 	mux.HandleFunc("GET /api/v1/logs/connections", authed(s.handleListConnectionLogs))
+	mux.HandleFunc("GET /api/v1/reports/usages", authed(s.handleListUsages))
 	mux.HandleFunc("GET /api/v1/logs/auth", authed(s.handleListAuthLogs))
 	mux.HandleFunc("GET /api/v1/logs/credit", authed(s.handleListCreditLogs))
+	mux.HandleFunc("GET /api/v1/logs/deposits", authed(s.handleListDepositLogs))
+	mux.HandleFunc("GET /api/v1/logs/audit", authed(s.handleListAuditLogs))
+
+	// Settings: Clean Reports & IBSng Database Restore
+	mux.HandleFunc("POST /api/v1/settings/clean-reports", authed(s.handleCleanReports))
+	mux.HandleFunc("POST /api/v1/settings/restore-ibsng", authed(s.handleRestoreIBSng))
 
 	return s.corsMiddleware(mux)
 }
@@ -183,10 +219,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "token signing failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"token": signed,
-		"admin": admin,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"token": signed, "admin": admin})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -259,6 +292,32 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+func (s *Server) handleUserInfoByUsername(w http.ResponseWriter, r *http.Request) {
+	uname := strings.TrimSpace(r.PathValue("username"))
+	u, err := s.Store.GetUserByUsername(r.Context(), uname)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	var grp *models.UserGroup
+	if u.GroupID != nil && *u.GroupID != "" {
+		grp, _ = s.Store.GetGroup(r.Context(), *u.GroupID)
+	}
+	sessions, _ := s.Store.ListUserActiveSessions(r.Context(), u.Username)
+	cdrs, _ := s.Store.ListConnectionLogs(r.Context(), u.Username, 30)
+	credits, _ := s.Store.ListCreditLogs(r.Context(), u.Username, 30)
+	auths, _ := s.Store.ListAuthLogs(r.Context(), u.Username, 30)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":            u,
+		"group":           grp,
+		"active_sessions": sessions,
+		"connection_logs": cdrs,
+		"credit_logs":     credits,
+		"auth_logs":       auths,
+	})
+}
+
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var u models.User
 	if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
@@ -280,7 +339,121 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "create_user", "user", u.Username, map[string]string{"traffic_mode": u.TrafficMode})
 	writeJSON(w, http.StatusCreated, u)
+}
+
+func (s *Server) handleBatchCreateUsers(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Count         int     `json:"count"`
+		Prefix        string  `json:"prefix"`
+		StartNumber   int     `json:"start_number"`
+		PasswordLen   int     `json:"password_len"`
+		FixedPassword string  `json:"fixed_password"`
+		GroupID       string  `json:"group_id"`
+		CreditBalance float64 `json:"credit_balance"`
+		Comment       string  `json:"comment"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if body.Count <= 0 || body.Count > 500 {
+		writeErr(w, http.StatusBadRequest, "count must be between 1 and 500")
+		return
+	}
+	if body.Prefix == "" {
+		body.Prefix = "user"
+	}
+	if body.PasswordLen < 4 {
+		body.PasswordLen = 8
+	}
+
+	var grp *models.UserGroup
+	var groupIDPtr *string
+	groupName := ""
+	if body.GroupID != "" {
+		if g, err := s.Store.GetGroup(r.Context(), body.GroupID); err == nil {
+			grp = g
+			groupIDPtr = &g.ID
+			groupName = g.Name
+		}
+	}
+
+	claims := getClaims(r)
+	save := &models.AddUserSave{
+		AdminID:       claims.AdminID,
+		AdminUsername: claims.Username,
+		GroupID:       groupIDPtr,
+		GroupName:     groupName,
+		Comment:       body.Comment,
+	}
+
+	start := body.StartNumber
+	if start <= 0 {
+		start = 1
+	}
+
+	for i := 0; i < body.Count; i++ {
+		uname := fmt.Sprintf("%s%04d", body.Prefix, start+i)
+		// Avoid collisions by suffixing random digits if taken
+		if _, err := s.Store.GetUserByUsername(r.Context(), uname); err == nil {
+			uname = fmt.Sprintf("%s_%s", body.Prefix, randomDigits(6))
+		}
+		pass := body.FixedPassword
+		if pass == "" {
+			pass = randomAlphaNum(body.PasswordLen)
+		}
+		u := &models.User{
+			Username:      uname,
+			PasswordPlain: pass,
+			GroupID:       groupIDPtr,
+			OwnerAdminID:  &claims.AdminID,
+			Status:        "active",
+			TrafficMode:   "inherit",
+			CreditBalance: body.CreditBalance,
+			Comment:       body.Comment,
+		}
+		if grp != nil && grp.Price > 0 && body.CreditBalance == 0 {
+			u.CreditBalance = grp.Price
+		}
+		if err := s.Store.CreateUser(r.Context(), u); err == nil {
+			save.Details = append(save.Details, models.AddUserSaveDetail{
+				UserID:        u.ID,
+				Username:      u.Username,
+				PasswordPlain: u.PasswordPlain,
+			})
+		}
+	}
+	save.UserCount = len(save.Details)
+	if err := s.Store.CreateAddUserSave(r.Context(), save); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "batch_create_users", "add_user_save", save.ID, map[string]string{
+		"count": strconv.Itoa(save.UserCount),
+		"group": groupName,
+	})
+	writeJSON(w, http.StatusCreated, save)
+}
+
+func (s *Server) handleListUserSaves(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.Store.ListAddUserSaves(r.Context(), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleGetUserSave(w http.ResponseWriter, r *http.Request) {
+	sv, err := s.Store.GetAddUserSave(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "save batch not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, sv)
 }
 
 func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
@@ -303,26 +476,78 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "update_user", "user", u.Username, map[string]string{"status": u.Status})
 	writeJSON(w, http.StatusOK, u)
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
-	if err := s.Store.DeleteUser(r.Context(), r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if err := s.Store.DeleteUser(r.Context(), id); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "delete_user", "user", id, nil)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleLockUser(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Lock   bool   `json:"lock"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	u, err := s.Store.GetUser(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if body.Lock {
+		u.Status = "locked"
+		u.LockReason = body.Reason
+	} else {
+		u.Status = "active"
+		u.LockReason = ""
+	}
+	if err := s.Store.UpdateUser(r.Context(), u); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "lock_user", "user", u.Username, map[string]string{"locked": strconv.FormatBool(body.Lock), "reason": body.Reason})
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) handleResetMonthly(w http.ResponseWriter, r *http.Request) {
+	u, err := s.Store.GetUser(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	u.MonthlyTrafficUsedBytes = 0
+	next := time.Now().AddDate(0, 1, 0)
+	u.MonthlyResetAt = &next
+	if err := s.Store.UpdateUser(r.Context(), u); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "reset_monthly_traffic", "user", u.Username, nil)
+	writeJSON(w, http.StatusOK, u)
 }
 
 func (s *Server) handleRechargeUser(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		AddTrafficGB  float64 `json:"add_traffic_gb"`
-		AddTimeHours  float64 `json:"add_time_hours"`
-		AddDays       int     `json:"add_days"`
-		AddCredit     float64 `json:"add_credit"`
-		ResetUsage    bool    `json:"reset_usage"`
-		ChargePlanID  *string `json:"charge_plan_id"`
-		Comment       string  `json:"comment"`
+		AddTrafficGB        float64 `json:"add_traffic_gb"`
+		AddMonthlyTrafficGB float64 `json:"add_monthly_traffic_gb"`
+		AddTimeHours        float64 `json:"add_time_hours"`
+		AddDays             int     `json:"add_days"`
+		AddMonths           int     `json:"add_months"`
+		AddCredit           float64 `json:"add_credit"`
+		ResetUsage          bool    `json:"reset_usage"`
+		ResetMonthlyUsage   bool    `json:"reset_monthly_usage"`
+		GroupID             *string `json:"group_id"`
+		Comment             string  `json:"comment"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
@@ -335,36 +560,40 @@ func (s *Server) handleRechargeUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deltaBytes := int64(body.AddTrafficGB * 1024 * 1024 * 1024)
+	deltaMonthlyBytes := int64(body.AddMonthlyTrafficGB * 1024 * 1024 * 1024)
 	deltaSec := int64(body.AddTimeHours * 3600)
 
-	if body.ChargePlanID != nil && *body.ChargePlanID != "" {
-		if plan, err := s.Store.GetPlan(r.Context(), *body.ChargePlanID); err == nil {
-			u.ChargePlanID = body.ChargePlanID
-			if deltaBytes == 0 && plan.TrafficLimitBytes > 0 {
-				deltaBytes = plan.TrafficLimitBytes
-			}
-			if body.AddDays == 0 && plan.ValidityDays > 0 {
-				body.AddDays = plan.ValidityDays
+	if body.GroupID != nil && *body.GroupID != "" {
+		if grp, err := s.Store.GetGroup(r.Context(), *body.GroupID); err == nil {
+			u.GroupID = body.GroupID
+			if body.AddMonths == 0 && body.AddDays == 0 && grp.DurationValue > 0 && grp.DurationUnit == "months" {
+				body.AddMonths = grp.DurationValue
 			}
 		}
 	}
 
 	if body.ResetUsage {
 		u.TrafficUsedBytes = 0
+		u.MonthlyTrafficUsedBytes = 0
 		u.TimeUsedSeconds = 0
+	} else if body.ResetMonthlyUsage {
+		u.MonthlyTrafficUsedBytes = 0
 	}
 	if deltaBytes > 0 {
 		u.TrafficLimitBytes += deltaBytes
 	}
+	if deltaMonthlyBytes > 0 {
+		u.MonthlyTrafficLimitBytes += deltaMonthlyBytes
+	}
 	if deltaSec > 0 {
 		u.TimeLimitSeconds += deltaSec
 	}
-	if body.AddDays > 0 {
+	if body.AddMonths > 0 || body.AddDays > 0 {
 		base := time.Now()
 		if u.ExpiresAt != nil && u.ExpiresAt.After(base) {
 			base = *u.ExpiresAt
 		}
-		exp := base.Add(time.Duration(body.AddDays) * 24 * time.Hour)
+		exp := base.AddDate(0, body.AddMonths, body.AddDays)
 		u.ExpiresAt = &exp
 	}
 	u.CreditBalance += body.AddCredit
@@ -384,10 +613,11 @@ func (s *Server) handleRechargeUser(w http.ResponseWriter, r *http.Request) {
 		AdminUsername: claims.Username,
 		Action:        "recharge",
 		DeltaCredit:   body.AddCredit,
-		DeltaBytes:    deltaBytes,
+		DeltaBytes:    deltaBytes + deltaMonthlyBytes,
 		DeltaSeconds:  deltaSec,
 		Comment:       body.Comment,
 	})
+	s.audit(r, "recharge_user", "user", u.Username, map[string]string{"comment": body.Comment})
 	writeJSON(w, http.StatusOK, u)
 }
 
@@ -426,10 +656,20 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
+	if strings.TrimSpace(g.Name) == "" {
+		writeErr(w, http.StatusBadRequest, "group name is required")
+		return
+	}
+	claims := getClaims(r)
+	g.OwnerAdminID = &claims.AdminID
 	if err := s.Store.CreateGroup(r.Context(), &g); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "create_group", "group", g.Name, map[string]string{
+		"duration":     fmt.Sprintf("%d %s", g.DurationValue, g.DurationUnit),
+		"traffic_mode": g.TrafficMode,
+	})
 	writeJSON(w, http.StatusCreated, g)
 }
 
@@ -444,6 +684,7 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "update_group", "group", g.Name, nil)
 	writeJSON(w, http.StatusOK, g)
 }
 
@@ -452,7 +693,113 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "delete_group", "group", r.PathValue("id"), nil)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// --- Admins & Resellers ---
+func (s *Server) handleListAdmins(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Store.ListAdmins(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
+	var a models.Admin
+	if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	a.Username = strings.TrimSpace(a.Username)
+	if a.Username == "" || a.PasswordPlain == "" {
+		writeErr(w, http.StatusBadRequest, "username and password are required")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(a.PasswordPlain), bcrypt.DefaultCost)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "hash error")
+		return
+	}
+	a.PasswordHash = string(hash)
+	a.PasswordPlain = ""
+	if a.Role == "" {
+		a.Role = "reseller"
+	}
+	a.IsActive = true
+	claims := getClaims(r)
+	a.ParentID = &claims.AdminID
+	if err := s.Store.CreateAdmin(r.Context(), &a); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	s.audit(r, "create_admin", "admin", a.Username, map[string]string{"role": a.Role})
+	writeJSON(w, http.StatusCreated, a)
+}
+
+func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request) {
+	var a models.Admin
+	if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	a.ID = r.PathValue("id")
+	if a.PasswordPlain != "" {
+		hash, _ := bcrypt.GenerateFromPassword([]byte(a.PasswordPlain), bcrypt.DefaultCost)
+		a.PasswordHash = string(hash)
+		a.PasswordPlain = ""
+	}
+	if err := s.Store.UpdateAdmin(r.Context(), &a); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "update_admin", "admin", a.ID, nil)
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleDeleteAdmin(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.Store.DeleteAdmin(r.Context(), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "delete_admin", "admin", id, nil)
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleChangeDeposit(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Delta   float64 `json:"delta"`
+		Comment string  `json:"comment"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	adm, err := s.Store.GetAdmin(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "admin not found")
+		return
+	}
+	adm.DepositBalance += body.Delta
+	if err := s.Store.UpdateAdmin(r.Context(), adm); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	claims := getClaims(r)
+	_ = s.Store.AppendDepositLog(r.Context(), &models.DepositLog{
+		AdminID:       adm.ID,
+		AdminUsername: adm.Username,
+		ActorUsername: claims.Username,
+		Action:        "change_deposit",
+		DeltaDeposit:  body.Delta,
+		BalanceAfter:  adm.DepositBalance,
+		Comment:       body.Comment,
+	})
+	s.audit(r, "change_deposit", "admin", adm.Username, map[string]string{"delta": fmt.Sprintf("%.2f", body.Delta)})
+	writeJSON(w, http.StatusOK, adm)
 }
 
 // --- Plans ---
@@ -527,6 +874,7 @@ func (s *Server) handleCreateIPPool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "create_ip_pool", "ip_pool", p.Name, nil)
 	writeJSON(w, http.StatusCreated, p)
 }
 
@@ -568,6 +916,7 @@ func (s *Server) handleCreateRAS(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "create_ras", "ras", d.Name, map[string]string{"ip": d.IPAddress, "vendor": d.Vendor})
 	writeJSON(w, http.StatusCreated, d)
 }
 
@@ -644,7 +993,6 @@ func (s *Server) handleCreateDictionary(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Dynamically register into live RADIUS dictionary engine!
 	s.Dict.RegisterVSA(dict.VSADef{
 		VendorName:  v.VendorName,
 		VendorID:    v.VendorID,
@@ -682,7 +1030,6 @@ func (s *Server) handleKickSession(w http.ResponseWriter, r *http.Request) {
 	}
 	err = s.Engine.KickSession(r.Context(), sess, "admin_manual_kick")
 	if err != nil {
-		// Force clean from DB if query ?force=true
 		if r.URL.Query().Get("force") == "true" {
 			_ = s.Store.DeleteActiveSession(r.Context(), sess.AcctUniqueID)
 			writeJSON(w, http.StatusOK, map[string]any{"kicked": true, "forced": true, "warning": err.Error()})
@@ -722,10 +1069,20 @@ func (s *Server) handleChangeSessionRate(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, sess)
 }
 
-// --- Logs ---
+// --- Reports & Logs ---
 func (s *Server) handleListConnectionLogs(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	list, err := s.Store.ListConnectionLogs(r.Context(), r.URL.Query().Get("username"), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleListUsages(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.Store.ListUsageSummaries(r.Context(), limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -751,6 +1108,82 @@ func (s *Server) handleListCreditLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleListDepositLogs(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.Store.ListDepositLogs(r.Context(), r.URL.Query().Get("admin"), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.Store.ListAuditLogs(r.Context(), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// --- Settings: Clean Reports & IBSng Database Restore ---
+func (s *Server) handleCleanReports(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		OlderThanDays int `json:"older_than_days"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if body.OlderThanDays < 1 {
+		body.OlderThanDays = 30
+	}
+	cutoff := time.Now().AddDate(0, 0, -body.OlderThanDays)
+	removed, err := s.Store.CleanLogsBefore(r.Context(), cutoff)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "clean_reports", "logs", strconv.Itoa(body.OlderThanDays)+"d", map[string]string{"removed": strconv.FormatInt(removed, 10)})
+	writeJSON(w, http.StatusOK, map[string]any{"removed": removed, "cutoff": cutoff})
+}
+
+func (s *Server) handleRestoreIBSng(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(128 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, "failed to parse upload: "+err.Error())
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "missing 'file' field")
+		return
+	}
+	defer file.Close()
+
+	opts := ibsngimport.Options{
+		DryRun:        r.FormValue("dry_run") == "true",
+		ConflictMode:  r.FormValue("conflict_mode"),
+		ImportCDRs:    r.FormValue("import_cdrs") == "true",
+		DefaultSecret: r.FormValue("default_secret"),
+	}
+
+	report, err := ibsngimport.RestoreFromReader(r.Context(), s.Store, file, opts)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !opts.DryRun {
+		s.audit(r, "restore_ibsng_db", "database", header.Filename, map[string]string{
+			"users_imported":  strconv.Itoa(report.UsersImported),
+			"groups_imported": strconv.Itoa(report.GroupsImported),
+			"ras_imported":    strconv.Itoa(report.RASImported),
+		})
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 // --- Middleware & Helpers ---
@@ -817,4 +1250,24 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func randomAlphaNum(n int) string {
+	const chars = "abcdefghjkmnpqrstuvwxyz23456789"
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		idx, _ := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
+		b.WriteByte(chars[idx.Int64()])
+	}
+	return b.String()
+}
+
+func randomDigits(n int) string {
+	const chars = "0123456789"
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		idx, _ := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
+		b.WriteByte(chars[idx.Int64()])
+	}
+	return b.String()
 }
