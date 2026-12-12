@@ -12,11 +12,11 @@ import {
   RotateCcw,
   Download,
   UserCheck,
-  Users,
   FileSpreadsheet,
   Copy,
   Link2,
   Server,
+  Wand2,
 } from "lucide-react";
 import {
   ActiveSession,
@@ -33,6 +33,7 @@ import {
   XUIInbound,
   XUIPanel,
 } from "@/lib/api";
+import { AccountCreatorPanel, AccountPatternForm, generateOnePreview } from "@/components/AccountCreatorPanel";
 
 export type UserSubTab = "info" | "search" | "add" | "saves";
 
@@ -76,8 +77,8 @@ export function UsersSection({
     auth_logs: AuthLog[];
   } | null>(null);
 
-  // Add User (Single & Batch)
-  const [addMode, setAddMode] = useState<"single" | "batch">("single");
+  // Add User (Account Creator Pattern vs Manual Single)
+  const [addMode, setAddMode] = useState<"creator" | "manual">("creator");
   const [singleForm, setSingleForm] = useState({
     username: "",
     password_plain: "",
@@ -92,15 +93,6 @@ export function UsersSection({
     static_ip: "",
     mac_binding: "",
     comment: "",
-  });
-  const [batchForm, setBatchForm] = useState({
-    count: "10",
-    prefix: "vpn",
-    start_number: "1001",
-    password_len: "8",
-    fixed_password: "",
-    group_id: groups[0]?.id || "",
-    comment: "ساخت دسته‌ای",
   });
   const [selectedSave, setSelectedSave] = useState<AddUserSave | null>(null);
   const [provPanelID, setProvPanelID] = useState("");
@@ -181,30 +173,33 @@ export function UsersSection({
     }
   }
 
-  async function handleCreateBatch(e: React.FormEvent) {
-    e.preventDefault();
-    setErr("");
-    setMsg("");
+  function fillManualFromSavedPattern() {
+    let pat: AccountPatternForm = {
+      count: 1,
+      username_mode: "random_digits",
+      username_prefix: "vpn",
+      username_suffix: "",
+      username_mask: "vip-###-aa",
+      username_length: 6,
+      start_number: 1001,
+      password_mode: "random_digits",
+      password_prefix: "",
+      password_mask: "######",
+      password_length: 6,
+      fixed_password: "",
+      group_id: singleForm.group_id,
+      full_name: "",
+      phone: "",
+      comment: "",
+    };
     try {
-      const save = await apiFetch<AddUserSave>("/api/v1/users/batch", token, {
-        method: "POST",
-        body: JSON.stringify({
-          count: parseInt(batchForm.count, 10) || 10,
-          prefix: batchForm.prefix,
-          start_number: parseInt(batchForm.start_number, 10) || 1,
-          password_len: parseInt(batchForm.password_len, 10) || 8,
-          fixed_password: batchForm.fixed_password,
-          group_id: batchForm.group_id,
-          comment: batchForm.comment,
-        }),
-      });
-      setSelectedSave(save);
-      setMsg(`${save.user_count} کاربر جدید ساخته و در Add User Saves ذخیره شدند.`);
-      onRefresh();
-      onSubTab("saves");
-    } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : "خطا در ساخت دسته‌ای");
+      const raw = localStorage.getItem("ibs_account_creator_pattern_v1");
+      if (raw) pat = { ...pat, ...JSON.parse(raw) };
+    } catch {
+      // ignore
     }
+    const one = generateOnePreview(pat, Math.floor(Math.random() * 900));
+    setSingleForm((f) => ({ ...f, username: one.username, password_plain: one.password }));
   }
 
   async function openSaveBatch(id: string) {
@@ -656,27 +651,45 @@ export function UsersSection({
         </div>
       )}
 
-      {/* 3. ADD NEW USER (Single or Batch Add User Saves) */}
+      {/* 3. ADD NEW USER (IBSng Account Creator for 1 or N accounts + Manual Custom Form) */}
       {subTab === "add" && (
         <div className="space-y-4">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
-              onClick={() => setAddMode("single")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold ${addMode === "single" ? "bg-cyan-500 text-slate-950" : "bg-slate-900 border border-slate-800 text-slate-300"}`}
+              onClick={() => setAddMode("creator")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${addMode === "creator" ? "bg-cyan-500 text-slate-950" : "bg-slate-900 border border-slate-800 text-slate-300"}`}
             >
-              ساخت تکی کاربر
+              <Wand2 className="w-4 h-4" />
+              IBSng Account Creator (الگوی ساخت تکی و تعدادی)
             </button>
             <button
-              onClick={() => setAddMode("batch")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${addMode === "batch" ? "bg-violet-500 text-white" : "bg-slate-900 border border-slate-800 text-slate-300"}`}
+              onClick={() => setAddMode("manual")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${addMode === "manual" ? "bg-violet-500 text-white" : "bg-slate-900 border border-slate-800 text-slate-300"}`}
             >
-              <Users className="w-4 h-4" />
-              ساخت دسته‌ای (Add User Saves)
+              <Plus className="w-4 h-4" />
+              ساخت دستی تکی با تنظیمات پیشرفته (Static IP / MAC / حجم سفارشی)
             </button>
           </div>
 
-          {addMode === "single" ? (
+          {addMode === "creator" ? (
+            <AccountCreatorPanel
+              token={token}
+              groups={groups}
+              resellerDiscount={resellerDiscount}
+              onCreated={onRefresh}
+            />
+          ) : (
             <form onSubmit={handleCreateSingle} className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="md:col-span-3 flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-300">ساخت تکی دستی (یا تولید یوزر/رمز با الگوی ذخیره‌شده)</span>
+                <button
+                  type="button"
+                  onClick={fillManualFromSavedPattern}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-xs font-semibold flex items-center gap-1"
+                >
+                  <Wand2 className="w-3.5 h-3.5" /> تولید خودکار یوزر و رمز با الگو
+                </button>
+              </div>
               <input required placeholder="نام کاربری (Username)" value={singleForm.username} onChange={(e) => setSingleForm({ ...singleForm, username: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm font-mono" />
               <input required placeholder="رمز عبور" value={singleForm.password_plain} onChange={(e) => setSingleForm({ ...singleForm, password_plain: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm font-mono" />
               <select value={singleForm.group_id} onChange={(e) => setSingleForm({ ...singleForm, group_id: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm">
@@ -708,27 +721,6 @@ export function UsersSection({
                   ثبت کاربر در دیتابیس
                 </button>
               </div>
-            </form>
-          ) : (
-            <form onSubmit={handleCreateBatch} className="p-5 rounded-2xl bg-slate-900/80 border border-violet-500/30 grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="md:col-span-3 text-sm font-bold text-violet-300">
-                ساخت دسته‌ای اکانت (دقیقاً مشابه Add User Saves در IBSng با خروجی CSV)
-              </div>
-              <select required value={batchForm.group_id} onChange={(e) => setBatchForm({ ...batchForm, group_id: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm">
-                <option value="">انتخاب گروه (1/3/6/12 ماهه)...</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-              </select>
-              <input required type="number" min={1} max={500} placeholder="تعداد کاربر (مثلاً 20)" value={batchForm.count} onChange={(e) => setBatchForm({ ...batchForm, count: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm" />
-              <input required placeholder="پیشوند نام کاربری (مثلاً vpn)" value={batchForm.prefix} onChange={(e) => setBatchForm({ ...batchForm, prefix: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm font-mono" />
-              <input type="number" placeholder="شروع شماره‌گذاری (مثلاً 1001)" value={batchForm.start_number} onChange={(e) => setBatchForm({ ...batchForm, start_number: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm font-mono" />
-              <input type="number" placeholder="طول رمز تصادفی (پیش‌فرض 8)" value={batchForm.password_len} onChange={(e) => setBatchForm({ ...batchForm, password_len: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm" />
-              <input placeholder="رمز ثابت (خالی = رمز تصادفی)" value={batchForm.fixed_password} onChange={(e) => setBatchForm({ ...batchForm, fixed_password: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm font-mono" />
-              <input placeholder="توضیحات دسته (Comment)" value={batchForm.comment} onChange={(e) => setBatchForm({ ...batchForm, comment: e.target.value })} className="md:col-span-2 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm" />
-              <button type="submit" className="rounded-xl bg-violet-500 hover:bg-violet-400 text-white font-bold text-sm py-2.5">
-                تولید و ذخیره دسته کاربران
-              </button>
             </form>
           )}
         </div>

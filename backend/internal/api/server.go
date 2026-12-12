@@ -2,11 +2,9 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -112,10 +110,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/reseller/summary", authed(s.handleResellerSummary))
 	mux.HandleFunc("GET /api/v1/events/stream", authed(s.handleSSE))
 
-	// Users + IBSng User Info, Batch Create, Add User Saves & 3X-UI Provisioning
+	// Users + IBSng User Info, Account Creator (Single/Batch), Add User Saves & 3X-UI Provisioning
 	mux.HandleFunc("GET /api/v1/users", authed(s.handleListUsers))
 	mux.HandleFunc("POST /api/v1/users", authed(s.handleCreateUser))
 	mux.HandleFunc("POST /api/v1/users/batch", authed(s.handleBatchCreateUsers))
+	mux.HandleFunc("POST /api/v1/users/preview-pattern", authed(s.handlePreviewAccountPattern))
 	mux.HandleFunc("GET /api/v1/users/lookup/{username}", authed(s.handleUserInfoByUsername))
 	mux.HandleFunc("GET /api/v1/users/{id}", authed(s.handleGetUser))
 	mux.HandleFunc("PUT /api/v1/users/{id}", authed(s.handleUpdateUser))
@@ -408,114 +407,6 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 
 	s.audit(r, "create_user", "user", u.Username, map[string]string{"traffic_mode": u.TrafficMode})
 	writeJSON(w, http.StatusCreated, u)
-}
-
-func (s *Server) handleBatchCreateUsers(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Count         int     `json:"count"`
-		Prefix        string  `json:"prefix"`
-		StartNumber   int     `json:"start_number"`
-		PasswordLen   int     `json:"password_len"`
-		FixedPassword string  `json:"fixed_password"`
-		GroupID       string  `json:"group_id"`
-		CreditBalance float64 `json:"credit_balance"`
-		Comment       string  `json:"comment"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
-	if body.Count <= 0 || body.Count > 500 {
-		writeErr(w, http.StatusBadRequest, "count must be between 1 and 500")
-		return
-	}
-	if body.Prefix == "" {
-		body.Prefix = "user"
-	}
-	if body.PasswordLen < 4 {
-		body.PasswordLen = 8
-	}
-
-	var grp *models.UserGroup
-	var groupIDPtr *string
-	groupName := ""
-	if body.GroupID != "" {
-		if g, err := s.Store.GetGroup(r.Context(), body.GroupID); err == nil {
-			grp = g
-			groupIDPtr = &g.ID
-			groupName = g.Name
-		}
-	}
-
-	if err := s.checkResellerGroupAndQuota(r.Context(), r, groupIDPtr, body.Count); err != nil {
-		writeErr(w, http.StatusForbidden, err.Error())
-		return
-	}
-	if grp != nil && grp.Price > 0 {
-		totalCost := grp.Price * float64(body.Count)
-		if err := s.chargeReseller(r.Context(), r, totalCost, "batch_create_users", fmt.Sprintf("ساخت دسته‌ای %d کاربر در گروه %s", body.Count, grp.Name)); err != nil {
-			writeErr(w, http.StatusPaymentRequired, err.Error())
-			return
-		}
-	}
-
-	claims := getClaims(r)
-	save := &models.AddUserSave{
-		AdminID:       claims.AdminID,
-		AdminUsername: claims.Username,
-		GroupID:       groupIDPtr,
-		GroupName:     groupName,
-		Comment:       body.Comment,
-	}
-
-	start := body.StartNumber
-	if start <= 0 {
-		start = 1
-	}
-
-	for i := 0; i < body.Count; i++ {
-		uname := fmt.Sprintf("%s%04d", body.Prefix, start+i)
-		if _, err := s.Store.GetUserByUsername(r.Context(), uname); err == nil {
-			uname = fmt.Sprintf("%s_%s", body.Prefix, randomDigits(6))
-		}
-		pass := body.FixedPassword
-		if pass == "" {
-			pass = randomAlphaNum(body.PasswordLen)
-		}
-		u := &models.User{
-			Username:      uname,
-			PasswordPlain: pass,
-			GroupID:       groupIDPtr,
-			OwnerAdminID:  &claims.AdminID,
-			Status:        "active",
-			TrafficMode:   "inherit",
-			CreditBalance: body.CreditBalance,
-			Comment:       body.Comment,
-		}
-		if grp != nil && grp.Price > 0 && body.CreditBalance == 0 {
-			u.CreditBalance = grp.Price
-		}
-		if err := s.Store.CreateUser(r.Context(), u); err == nil {
-			if s.XUI != nil && grp != nil && grp.XUIPanelID != nil && *grp.XUIPanelID != "" && grp.XUIInboundID > 0 {
-				_ = s.XUI.ProvisionUser(r.Context(), u, grp, *grp.XUIPanelID, grp.XUIInboundID)
-			}
-			save.Details = append(save.Details, models.AddUserSaveDetail{
-				UserID:        u.ID,
-				Username:      u.Username,
-				PasswordPlain: u.PasswordPlain,
-			})
-		}
-	}
-	save.UserCount = len(save.Details)
-	if err := s.Store.CreateAddUserSave(r.Context(), save); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.audit(r, "batch_create_users", "add_user_save", save.ID, map[string]string{
-		"count": strconv.Itoa(save.UserCount),
-		"group": groupName,
-	})
-	writeJSON(w, http.StatusCreated, save)
 }
 
 func (s *Server) handleListUserSaves(w http.ResponseWriter, r *http.Request) {
@@ -1460,24 +1351,4 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
-}
-
-func randomAlphaNum(n int) string {
-	const chars = "abcdefghjkmnpqrstuvwxyz23456789"
-	var b strings.Builder
-	for i := 0; i < n; i++ {
-		idx, _ := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
-		b.WriteByte(chars[idx.Int64()])
-	}
-	return b.String()
-}
-
-func randomDigits(n int) string {
-	const chars = "0123456789"
-	var b strings.Builder
-	for i := 0; i < n; i++ {
-		idx, _ := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
-		b.WriteByte(chars[idx.Int64()])
-	}
-	return b.String()
 }

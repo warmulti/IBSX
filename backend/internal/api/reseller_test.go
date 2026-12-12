@@ -102,3 +102,51 @@ func TestResellerCreditDeductionAndTenantIsolation(t *testing.T) {
 		t.Fatalf("expected 402 insufficient credit, got %d %s", cRec2.Code, cRec2.Body.String())
 	}
 }
+
+func TestIBSngAccountCreatorPatterns(t *testing.T) {
+	// 1. Sequential username + random digits password
+	specSeq := api.AccountPatternSpec{
+		UsernameMode:   "sequential",
+		UsernamePrefix: "vpn-",
+		UsernameSuffix: "-ir",
+		UsernameLength: 4,
+		StartNumber:    42,
+		PasswordMode:   "random_digits",
+		PasswordLength: 6,
+	}
+	u0 := specSeq.GenerateUsername(0)
+	u1 := specSeq.GenerateUsername(1)
+	if u0 != "vpn-0042-ir" || u1 != "vpn-0043-ir" {
+		t.Fatalf("unexpected sequential usernames: %q, %q", u0, u1)
+	}
+	p0 := specSeq.GeneratePassword(u0)
+	if len(p0) != 6 {
+		t.Fatalf("expected 6-digit password, got %q", p0)
+	}
+
+	// 2. Custom Mask (IBSng Account Creator style: #=digit, a=lower, A=upper)
+	specMask := api.AccountPatternSpec{
+		UsernameMode:   "custom_mask",
+		UsernamePrefix: "vip-",
+		UsernameMask:   "###-aa",
+		PasswordMode:   "custom_mask",
+		PasswordMask:   "A####",
+	}
+	um := specMask.GenerateUsername(0)
+	pm := specMask.GeneratePassword(um)
+	if len(um) != len("vip-123-ab") || len(pm) != 5 {
+		t.Fatalf("unexpected mask outputs: user=%q pass=%q", um, pm)
+	}
+
+	// 3. Same-as-username password mode
+	specSame := api.AccountPatternSpec{
+		UsernameMode:   "random_digits",
+		UsernamePrefix: "u",
+		UsernameLength: 5,
+		PasswordMode:   "same_as_username",
+	}
+	us := specSame.GenerateUsername(0)
+	if specSame.GeneratePassword(us) != us {
+		t.Fatalf("expected password equal to username %q", us)
+	}
+}
