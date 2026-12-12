@@ -134,13 +134,15 @@ func (s *PostgresStore) ensureDefaultAdmin(ctx context.Context, user, pass strin
 // --- Admins ---
 func (s *PostgresStore) GetAdmin(ctx context.Context, id string) (*models.Admin, error) {
 	var a models.Admin
-	var permsRaw []byte
+	var permsRaw, grpRaw []byte
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, legacy_ibsng_id, username, password_hash, full_name, role, parent_id,
-		       deposit_balance, deposit_limit, permissions, comment, is_active, created_at, updated_at
+		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids,
+		       permissions, comment, is_active, created_at, updated_at
 		FROM admins WHERE id = $1`, id).
 		Scan(&a.ID, &a.LegacyIBSngID, &a.Username, &a.PasswordHash, &a.FullName, &a.Role, &a.ParentID,
-			&a.DepositBalance, &a.DepositLimit, &permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt)
+			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw,
+			&permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -148,18 +150,21 @@ func (s *PostgresStore) GetAdmin(ctx context.Context, id string) (*models.Admin,
 		return nil, err
 	}
 	_ = json.Unmarshal(permsRaw, &a.Permissions)
+	_ = json.Unmarshal(grpRaw, &a.AllowedGroupIDs)
 	return &a, nil
 }
 
 func (s *PostgresStore) GetAdminByUsername(ctx context.Context, username string) (*models.Admin, error) {
 	var a models.Admin
-	var permsRaw []byte
+	var permsRaw, grpRaw []byte
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, legacy_ibsng_id, username, password_hash, full_name, role, parent_id,
-		       deposit_balance, deposit_limit, permissions, comment, is_active, created_at, updated_at
+		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids,
+		       permissions, comment, is_active, created_at, updated_at
 		FROM admins WHERE LOWER(username) = LOWER($1)`, username).
 		Scan(&a.ID, &a.LegacyIBSngID, &a.Username, &a.PasswordHash, &a.FullName, &a.Role, &a.ParentID,
-			&a.DepositBalance, &a.DepositLimit, &permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt)
+			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw,
+			&permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -167,12 +172,15 @@ func (s *PostgresStore) GetAdminByUsername(ctx context.Context, username string)
 		return nil, err
 	}
 	_ = json.Unmarshal(permsRaw, &a.Permissions)
+	_ = json.Unmarshal(grpRaw, &a.AllowedGroupIDs)
 	return &a, nil
 }
 
 func (s *PostgresStore) ListAdmins(ctx context.Context) ([]*models.Admin, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, legacy_ibsng_id, username, full_name, role, parent_id, deposit_balance, deposit_limit, permissions, comment, is_active, created_at, updated_at
+		SELECT id, legacy_ibsng_id, username, full_name, role, parent_id,
+		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids,
+		       permissions, comment, is_active, created_at, updated_at
 		FROM admins ORDER BY username ASC`)
 	if err != nil {
 		return nil, err
@@ -181,12 +189,14 @@ func (s *PostgresStore) ListAdmins(ctx context.Context) ([]*models.Admin, error)
 	var out []*models.Admin
 	for rows.Next() {
 		var a models.Admin
-		var permsRaw []byte
+		var permsRaw, grpRaw []byte
 		if err := rows.Scan(&a.ID, &a.LegacyIBSngID, &a.Username, &a.FullName, &a.Role, &a.ParentID,
-			&a.DepositBalance, &a.DepositLimit, &permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt); err != nil {
+			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw,
+			&permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(permsRaw, &a.Permissions)
+		_ = json.Unmarshal(grpRaw, &a.AllowedGroupIDs)
 		out = append(out, &a)
 	}
 	return out, nil
@@ -197,22 +207,30 @@ func (s *PostgresStore) CreateAdmin(ctx context.Context, a *models.Admin) error 
 		a.ID = uuid.NewString()
 	}
 	permsRaw, _ := json.Marshal(a.Permissions)
+	grpRaw, _ := json.Marshal(a.AllowedGroupIDs)
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO admins (id, legacy_ibsng_id, username, password_hash, full_name, role, parent_id, deposit_balance, deposit_limit, permissions, comment, is_active)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-		a.ID, a.LegacyIBSngID, a.Username, a.PasswordHash, a.FullName, a.Role, a.ParentID, a.DepositBalance, a.DepositLimit, permsRaw, a.Comment, a.IsActive)
+		INSERT INTO admins (id, legacy_ibsng_id, username, password_hash, full_name, role, parent_id,
+		                    deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids,
+		                    permissions, comment, is_active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		a.ID, a.LegacyIBSngID, a.Username, a.PasswordHash, a.FullName, a.Role, a.ParentID,
+		a.DepositBalance, a.DepositLimit, a.DiscountPercent, a.MaxUsers, grpRaw,
+		permsRaw, a.Comment, a.IsActive)
 	return err
 }
 
 func (s *PostgresStore) UpdateAdmin(ctx context.Context, a *models.Admin) error {
 	permsRaw, _ := json.Marshal(a.Permissions)
+	grpRaw, _ := json.Marshal(a.AllowedGroupIDs)
 	_, err := s.pool.Exec(ctx, `
 		UPDATE admins
 		SET password_hash=COALESCE(NULLIF($2,''), password_hash),
 		    full_name=$3, role=$4, deposit_balance=$5, deposit_limit=$6,
-		    permissions=$7, comment=$8, is_active=$9, updated_at=NOW()
+		    discount_percent=$7, max_users=$8, allowed_group_ids=$9,
+		    permissions=$10, comment=$11, is_active=$12, updated_at=NOW()
 		WHERE id=$1`,
-		a.ID, a.PasswordHash, a.FullName, a.Role, a.DepositBalance, a.DepositLimit, permsRaw, a.Comment, a.IsActive)
+		a.ID, a.PasswordHash, a.FullName, a.Role, a.DepositBalance, a.DepositLimit,
+		a.DiscountPercent, a.MaxUsers, grpRaw, permsRaw, a.Comment, a.IsActive)
 	return err
 }
 
@@ -353,6 +371,76 @@ func (s *PostgresStore) DeleteVSA(ctx context.Context, id string) error {
 	return err
 }
 
+// --- Sanaei 3X-UI Panels ---
+func (s *PostgresStore) ListXUIPanels(ctx context.Context) ([]*models.XUIPanel, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, base_url, username, password, public_host, sub_base_url,
+		       insecure_tls, is_active, sync_interval_sec, last_sync_at, last_status, description, created_at, updated_at
+		FROM xui_panels ORDER BY name ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*models.XUIPanel
+	for rows.Next() {
+		var p models.XUIPanel
+		if err := rows.Scan(&p.ID, &p.Name, &p.BaseURL, &p.Username, &p.Password, &p.PublicHost, &p.SubBaseURL,
+			&p.InsecureTLS, &p.IsActive, &p.SyncIntervalSec, &p.LastSyncAt, &p.LastStatus, &p.Description, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &p)
+	}
+	return out, nil
+}
+
+func (s *PostgresStore) GetXUIPanel(ctx context.Context, id string) (*models.XUIPanel, error) {
+	var p models.XUIPanel
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, name, base_url, username, password, public_host, sub_base_url,
+		       insecure_tls, is_active, sync_interval_sec, last_sync_at, last_status, description, created_at, updated_at
+		FROM xui_panels WHERE id=$1`, id).
+		Scan(&p.ID, &p.Name, &p.BaseURL, &p.Username, &p.Password, &p.PublicHost, &p.SubBaseURL,
+			&p.InsecureTLS, &p.IsActive, &p.SyncIntervalSec, &p.LastSyncAt, &p.LastStatus, &p.Description, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &p, err
+}
+
+func (s *PostgresStore) CreateXUIPanel(ctx context.Context, p *models.XUIPanel) error {
+	if p.ID == "" {
+		p.ID = uuid.NewString()
+	}
+	if p.SyncIntervalSec <= 0 {
+		p.SyncIntervalSec = 60
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO xui_panels (id, name, base_url, username, password, public_host, sub_base_url, insecure_tls, is_active, sync_interval_sec, description)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		p.ID, p.Name, p.BaseURL, p.Username, p.Password, p.PublicHost, p.SubBaseURL, p.InsecureTLS, p.IsActive, p.SyncIntervalSec, p.Description)
+	return err
+}
+
+func (s *PostgresStore) UpdateXUIPanel(ctx context.Context, p *models.XUIPanel) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE xui_panels
+		SET name=$2, base_url=$3, username=$4, password=COALESCE(NULLIF($5,''), password),
+		    public_host=$6, sub_base_url=$7, insecure_tls=$8, is_active=$9, sync_interval_sec=$10, description=$11, updated_at=NOW()
+		WHERE id=$1`,
+		p.ID, p.Name, p.BaseURL, p.Username, p.Password, p.PublicHost, p.SubBaseURL, p.InsecureTLS, p.IsActive, p.SyncIntervalSec, p.Description)
+	return err
+}
+
+func (s *PostgresStore) DeleteXUIPanel(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM xui_panels WHERE id=$1`, id)
+	return err
+}
+
+func (s *PostgresStore) UpdateXUIPanelStatus(ctx context.Context, id string, syncedAt time.Time, status string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE xui_panels SET last_sync_at=$2, last_status=$3 WHERE id=$1`, id, syncedAt, status)
+	return err
+}
+
 // --- IP Pools ---
 func (s *PostgresStore) ListIPPools(ctx context.Context) ([]*models.IPPool, error) {
 	rows, err := s.pool.Query(ctx, `
@@ -488,7 +576,7 @@ const groupSelectCols = `
 	monthly_traffic_bytes, total_traffic_bytes, time_limit_seconds,
 	download_kbps, upload_kbps, burst_download_kbps, burst_upload_kbps,
 	simultaneous_use, price, interim_interval_sec, rules_json,
-	allowed_ras_ids, allowed_protocols, attributes, description, created_at, updated_at`
+	allowed_ras_ids, allowed_protocols, xui_panel_id, xui_inbound_id, attributes, description, created_at, updated_at`
 
 func (s *PostgresStore) ListGroups(ctx context.Context) ([]*models.UserGroup, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+groupSelectCols+` FROM user_groups ORDER BY name`)
@@ -551,14 +639,14 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, g *models.UserGroup) er
 		                         monthly_traffic_bytes, total_traffic_bytes, time_limit_seconds,
 		                         download_kbps, upload_kbps, burst_download_kbps, burst_upload_kbps,
 		                         simultaneous_use, price, interim_interval_sec, rules_json,
-		                         allowed_ras_ids, allowed_protocols, attributes, description)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+		                         allowed_ras_ids, allowed_protocols, xui_panel_id, xui_inbound_id, attributes, description)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
 		g.ID, g.LegacyIBSngID, g.Name, g.ChargePlanID, g.IPPoolID, g.OwnerAdminID,
 		g.DurationValue, g.DurationUnit, g.ExpireMode, g.TrafficMode,
 		g.MonthlyTrafficBytes, g.TotalTrafficBytes, g.TimeLimitSeconds,
 		g.DownloadKbps, g.UploadKbps, g.BurstDownloadKbps, g.BurstUploadKbps,
 		g.SimultaneousUse, g.Price, g.InterimIntervalSec, rulesRaw,
-		rasRaw, protoRaw, attrRaw, g.Description)
+		rasRaw, protoRaw, g.XUIPanelID, g.XUIInboundID, attrRaw, g.Description)
 	return err
 }
 
@@ -574,14 +662,14 @@ func (s *PostgresStore) UpdateGroup(ctx context.Context, g *models.UserGroup) er
 		    monthly_traffic_bytes=$9, total_traffic_bytes=$10, time_limit_seconds=$11,
 		    download_kbps=$12, upload_kbps=$13, burst_download_kbps=$14, burst_upload_kbps=$15,
 		    simultaneous_use=$16, price=$17, interim_interval_sec=$18, rules_json=$19,
-		    allowed_ras_ids=$20, allowed_protocols=$21, attributes=$22, description=$23, updated_at=NOW()
+		    allowed_ras_ids=$20, allowed_protocols=$21, xui_panel_id=$22, xui_inbound_id=$23, attributes=$24, description=$25, updated_at=NOW()
 		WHERE id=$1`,
 		g.ID, g.Name, g.ChargePlanID, g.IPPoolID,
 		g.DurationValue, g.DurationUnit, g.ExpireMode, g.TrafficMode,
 		g.MonthlyTrafficBytes, g.TotalTrafficBytes, g.TimeLimitSeconds,
 		g.DownloadKbps, g.UploadKbps, g.BurstDownloadKbps, g.BurstUploadKbps,
 		g.SimultaneousUse, g.Price, g.InterimIntervalSec, rulesRaw,
-		rasRaw, protoRaw, attrRaw, g.Description)
+		rasRaw, protoRaw, g.XUIPanelID, g.XUIInboundID, attrRaw, g.Description)
 	return err
 }
 
@@ -597,7 +685,9 @@ const userSelectCols = `
 	monthly_traffic_limit_bytes, monthly_traffic_used_bytes, monthly_reset_at,
 	time_limit_seconds, time_used_seconds, rel_exp_value, rel_exp_unit,
 	first_login_at, expires_at, simultaneous_use, download_kbps, upload_kbps, COALESCE(host(static_ip),''),
-	ip_pool_id, mac_binding, allowed_ras_ids, allowed_protocols, custom_attributes, comment, created_at, updated_at`
+	ip_pool_id, mac_binding, allowed_ras_ids, allowed_protocols,
+	xui_panel_id, xui_inbound_id, xui_client_uuid, xui_sub_id, xui_email, xui_share_link, xui_sub_url, xui_last_synced_bytes,
+	custom_attributes, comment, created_at, updated_at`
 
 func (s *PostgresStore) ListUsers(ctx context.Context, search, status, groupID string) ([]*models.User, error) {
 	rows, err := s.pool.Query(ctx, `
@@ -659,14 +749,18 @@ func (s *PostgresStore) CreateUser(ctx context.Context, u *models.User) error {
 		                   monthly_traffic_limit_bytes, monthly_traffic_used_bytes, monthly_reset_at,
 		                   time_limit_seconds, time_used_seconds, rel_exp_value, rel_exp_unit,
 		                   first_login_at, expires_at, simultaneous_use, download_kbps, upload_kbps, static_ip,
-		                   ip_pool_id, mac_binding, allowed_ras_ids, allowed_protocols, custom_attributes, comment)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,NULLIF($29,'')::inet,$30,$31,$32,$33,$34,$35)`,
+		                   ip_pool_id, mac_binding, allowed_ras_ids, allowed_protocols,
+		                   xui_panel_id, xui_inbound_id, xui_client_uuid, xui_sub_id, xui_email, xui_share_link, xui_sub_url, xui_last_synced_bytes,
+		                   custom_attributes, comment)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,NULLIF($29,'')::inet,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43)`,
 		u.ID, u.LegacyIBSngID, u.Username, u.PasswordPlain, u.FullName, u.Email, u.Phone, u.GroupID, u.ChargePlanID, u.OwnerAdminID,
 		u.Status, u.LockReason, u.CreditBalance, u.TrafficMode, u.TrafficLimitBytes, u.TrafficUsedBytes,
 		u.MonthlyTrafficLimitBytes, u.MonthlyTrafficUsedBytes, u.MonthlyResetAt,
 		u.TimeLimitSeconds, u.TimeUsedSeconds, u.RelExpValue, u.RelExpUnit,
 		u.FirstLoginAt, u.ExpiresAt, u.SimultaneousUse, u.DownloadKbps, u.UploadKbps, u.StaticIP,
-		u.IPPoolID, u.MACBinding, rasRaw, protoRaw, attrRaw, u.Comment)
+		u.IPPoolID, u.MACBinding, rasRaw, protoRaw,
+		u.XUIPanelID, u.XUIInboundID, u.XUIClientUUID, u.XUISubID, u.XUIEmail, u.XUIShareLink, u.XUISubURL, u.XUILastSyncedBytes,
+		attrRaw, u.Comment)
 	return err
 }
 
@@ -683,14 +777,20 @@ func (s *PostgresStore) UpdateUser(ctx context.Context, u *models.User) error {
 		    time_limit_seconds=$17, time_used_seconds=$18, rel_exp_value=$19, rel_exp_unit=$20,
 		    first_login_at=$21, expires_at=$22, simultaneous_use=$23, download_kbps=$24, upload_kbps=$25,
 		    static_ip=NULLIF($26,'')::inet, ip_pool_id=$27, mac_binding=$28,
-		    allowed_ras_ids=$29, allowed_protocols=$30, custom_attributes=$31, comment=$32, updated_at=NOW()
+		    allowed_ras_ids=$29, allowed_protocols=$30,
+		    xui_panel_id=$31, xui_inbound_id=$32, xui_client_uuid=$33, xui_sub_id=$34,
+		    xui_email=$35, xui_share_link=$36, xui_sub_url=$37, xui_last_synced_bytes=$38,
+		    custom_attributes=$39, comment=$40, updated_at=NOW()
 		WHERE id=$1`,
 		u.ID, u.PasswordPlain, u.FullName, u.Email, u.Phone, u.GroupID, u.ChargePlanID, u.Status, u.LockReason,
 		u.CreditBalance, u.TrafficMode, u.TrafficLimitBytes, u.TrafficUsedBytes,
 		u.MonthlyTrafficLimitBytes, u.MonthlyTrafficUsedBytes, u.MonthlyResetAt,
 		u.TimeLimitSeconds, u.TimeUsedSeconds, u.RelExpValue, u.RelExpUnit,
 		u.FirstLoginAt, u.ExpiresAt, u.SimultaneousUse, u.DownloadKbps, u.UploadKbps,
-		u.StaticIP, u.IPPoolID, u.MACBinding, rasRaw, protoRaw, attrRaw, u.Comment)
+		u.StaticIP, u.IPPoolID, u.MACBinding, rasRaw, protoRaw,
+		u.XUIPanelID, u.XUIInboundID, u.XUIClientUUID, u.XUISubID,
+		u.XUIEmail, u.XUIShareLink, u.XUISubURL, u.XUILastSyncedBytes,
+		attrRaw, u.Comment)
 	return err
 }
 
@@ -1277,7 +1377,7 @@ func scanGroup(sc scanner) (*models.UserGroup, error) {
 		&g.MonthlyTrafficBytes, &g.TotalTrafficBytes, &g.TimeLimitSeconds,
 		&g.DownloadKbps, &g.UploadKbps, &g.BurstDownloadKbps, &g.BurstUploadKbps,
 		&g.SimultaneousUse, &g.Price, &g.InterimIntervalSec, &rulesRaw,
-		&rasRaw, &protoRaw, &attrRaw, &g.Description, &g.CreatedAt, &g.UpdatedAt); err != nil {
+		&rasRaw, &protoRaw, &g.XUIPanelID, &g.XUIInboundID, &attrRaw, &g.Description, &g.CreatedAt, &g.UpdatedAt); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(rulesRaw, &g.Rules)
@@ -1295,7 +1395,9 @@ func scanUser(sc scanner) (*models.User, error) {
 		&u.MonthlyTrafficLimitBytes, &u.MonthlyTrafficUsedBytes, &u.MonthlyResetAt,
 		&u.TimeLimitSeconds, &u.TimeUsedSeconds, &u.RelExpValue, &u.RelExpUnit,
 		&u.FirstLoginAt, &u.ExpiresAt, &u.SimultaneousUse, &u.DownloadKbps, &u.UploadKbps, &u.StaticIP,
-		&u.IPPoolID, &u.MACBinding, &rasRaw, &protoRaw, &attrRaw, &u.Comment, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		&u.IPPoolID, &u.MACBinding, &rasRaw, &protoRaw,
+		&u.XUIPanelID, &u.XUIInboundID, &u.XUIClientUUID, &u.XUISubID, &u.XUIEmail, &u.XUIShareLink, &u.XUISubURL, &u.XUILastSyncedBytes,
+		&attrRaw, &u.Comment, &u.CreatedAt, &u.UpdatedAt); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(rasRaw, &u.AllowedRASIDs)

@@ -14,6 +14,7 @@ import {
   Router,
   Gauge,
   Eraser,
+  Server,
 } from "lucide-react";
 import {
   AdminUser,
@@ -23,8 +24,10 @@ import {
   IPPool,
   RASDevice,
   VSADef,
+  XUIPanel,
 } from "@/lib/api";
 import { RASTab } from "@/components/RASTab";
+import { XUIPanelsTab } from "@/components/XUIPanelsTab";
 
 export function AdminsSection({
   token,
@@ -41,8 +44,10 @@ export function AdminsSection({
     password: "",
     full_name: "",
     role: "reseller",
-    deposit_balance: "0",
+    deposit_balance: "1000000",
     deposit_limit: "0",
+    discount_percent: "20",
+    max_users: "0",
     comment: "",
   });
 
@@ -57,18 +62,20 @@ export function AdminsSection({
         role: form.role,
         deposit_balance: parseFloat(form.deposit_balance) || 0,
         deposit_limit: parseFloat(form.deposit_limit) || 0,
+        discount_percent: parseFloat(form.discount_percent) || 0,
+        max_users: parseInt(form.max_users, 10) || 0,
         comment: form.comment,
       }),
     });
     setShowAdd(false);
-    setForm({ username: "", password: "", full_name: "", role: "reseller", deposit_balance: "0", deposit_limit: "0", comment: "" });
+    setForm({ username: "", password: "", full_name: "", role: "reseller", deposit_balance: "1000000", deposit_limit: "0", discount_percent: "20", max_users: "0", comment: "" });
     onRefresh();
   }
 
   async function changeDeposit(a: AdminUser) {
-    const raw = prompt(`مبلغ افزایش یا کاهش Deposit برای ${a.username} (مثلاً 500000 یا -100000):`, "500000");
+    const raw = prompt(`مبلغ افزایش (+) یا کسر (-) اعتبار برای نماینده ${a.username} (مثلاً 500000 یا -100000):`, "500000");
     if (!raw) return;
-    const comment = prompt("توضیحات سند:", "واریز نماینده") || "";
+    const comment = prompt("توضیحات سند:", "شارژ اعتبار نماینده") || "";
     await apiFetch(`/api/v1/admins/${a.id}/deposit`, token, {
       method: "POST",
       body: JSON.stringify({ delta: parseFloat(raw) || 0, comment }),
@@ -78,30 +85,48 @@ export function AdminsSection({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold text-white">مدیریت ادمین‌ها و نمایندگان (Admin List & Deposit)</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-bold text-white">مدیریت نمایندگان و ادمین‌ها (پنل نمایندگی و اعتبار)</h2>
+          <p className="text-xs text-slate-400">نمایندگان با یوزرنیم و رمز خود وارد همین آدرس پنل می‌شوند و پنل اختصاصی نمایندگی با کیف پول اعتبار و کاربران خودشان را می‌بینند.</p>
+        </div>
         <button
           onClick={() => setShowAdd(!showAdd)}
           className="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm flex items-center gap-1.5"
         >
-          <Plus className="w-4 h-4" /> افزودن ادمین / نماینده
+          <Plus className="w-4 h-4" /> افزودن نماینده / ادمین
         </button>
       </div>
 
       {showAdd && (
-        <form onSubmit={handleCreate} className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-3">
-          <input required placeholder="نام کاربری" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
+        <form onSubmit={handleCreate} className="p-5 rounded-2xl bg-slate-900/80 border border-cyan-500/30 grid grid-cols-1 md:grid-cols-4 gap-3">
+          <input required placeholder="نام کاربری نماینده" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
           <input required type="password" placeholder="رمز عبور" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
-          <input placeholder="نام کامل" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />
+          <input placeholder="نام کامل نماینده" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm">
-            <option value="reseller">نماینده (Reseller)</option>
+            <option value="reseller">نماینده (Reseller - پنل نمایندگی)</option>
             <option value="admin">ادمین (Admin)</option>
             <option value="operator">اپراتور پشتیبانی (Operator)</option>
             <option value="superadmin">سوپر ادمین (Superadmin)</option>
           </select>
-          <input type="number" placeholder="موجودی اولیه (Deposit)" value={form.deposit_balance} onChange={(e) => setForm({ ...form, deposit_balance: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
-          <input placeholder="توضیحات" value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />
-          <div className="md:col-span-3 flex justify-end gap-2">
+          <div>
+            <label className="text-[11px] text-emerald-400">اعتبار اولیه (تومان)</label>
+            <input type="number" value={form.deposit_balance} onChange={(e) => setForm({ ...form, deposit_balance: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-emerald-500/40 px-3 py-2 text-sm font-mono" />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400">سقف بدهی مجاز (Deposit Limit)</label>
+            <input type="number" value={form.deposit_limit} onChange={(e) => setForm({ ...form, deposit_limit: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
+          </div>
+          <div>
+            <label className="text-[11px] text-amber-400">درصد تخفیف روی تعرفه‌ها (%)</label>
+            <input type="number" min={0} max={100} value={form.discount_percent} onChange={(e) => setForm({ ...form, discount_percent: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2 text-sm font-mono" />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400">سقف تعداد کاربر (0 = نامحدود)</label>
+            <input type="number" min={0} value={form.max_users} onChange={(e) => setForm({ ...form, max_users: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
+          </div>
+          <input placeholder="توضیحات" value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="md:col-span-3 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />
+          <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 rounded-xl bg-slate-800 text-sm">انصراف</button>
             <button type="submit" className="px-5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm">ثبت نماینده</button>
           </div>
@@ -113,8 +138,9 @@ export function AdminsSection({
           <thead className="bg-slate-950/60 text-slate-400 border-b border-slate-800">
             <tr>
               <th className="px-4 py-3">نام کاربری</th>
-              <th className="px-4 py-3">نقش (Role)</th>
-              <th className="px-4 py-3">موجودی کیف پول (Deposit)</th>
+              <th className="px-4 py-3">نقش</th>
+              <th className="px-4 py-3">موجودی اعتبار (تومان)</th>
+              <th className="px-4 py-3">سقف بدهی / تخفیف</th>
               <th className="px-4 py-3">توضیحات</th>
               <th className="px-4 py-3 text-left">عملیات</th>
             </tr>
@@ -123,13 +149,16 @@ export function AdminsSection({
             {admins.map((a) => (
               <tr key={a.id}>
                 <td className="px-4 py-3 font-mono font-bold text-white">{a.username} <span className="text-slate-500 font-sans font-normal">({a.full_name})</span></td>
-                <td className="px-4 py-3"><span className="px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 font-mono">{a.role}</span></td>
-                <td className="px-4 py-3 font-mono text-emerald-300 font-bold">{a.deposit_balance.toLocaleString()}</td>
+                <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded font-mono ${a.role === "reseller" ? "bg-emerald-500/15 text-emerald-300" : "bg-violet-500/15 text-violet-300"}`}>{a.role}</span></td>
+                <td className="px-4 py-3 font-mono text-emerald-300 font-bold">{Math.round(a.deposit_balance).toLocaleString()}</td>
+                <td className="px-4 py-3 font-mono text-slate-300">
+                  بدهی: {Math.round(a.deposit_limit || 0).toLocaleString()} • <span className="text-amber-300">{a.discount_percent || 0}% تخفیف</span>
+                </td>
                 <td className="px-4 py-3 text-slate-400">{a.comment || "—"}</td>
                 <td className="px-4 py-3">
                   <div className="flex justify-end gap-1.5">
                     <button onClick={() => changeDeposit(a)} className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 flex items-center gap-1">
-                      <Wallet className="w-3.5 h-3.5" /> تغییر Deposit
+                      <Wallet className="w-3.5 h-3.5" /> شارژ / کسر اعتبار
                     </button>
                     {a.username !== "admin" && (
                       <button
@@ -154,12 +183,13 @@ export function AdminsSection({
   );
 }
 
-export type SettingSubTab = "restore" | "ras" | "ippool" | "charge" | "clean";
+export type SettingSubTab = "xui" | "restore" | "ras" | "ippool" | "charge" | "clean";
 
 interface SettingProps {
   token: string;
   subTab: SettingSubTab;
   onSubTab: (t: SettingSubTab) => void;
+  xuiPanels: XUIPanel[];
   rasList: RASDevice[];
   vendors: string[];
   dictionaries: { builtin: VSADef[]; custom: VSADef[] };
@@ -172,6 +202,7 @@ export function SettingsSection({
   token,
   subTab,
   onSubTab,
+  xuiPanels,
   rasList,
   vendors,
   dictionaries,
@@ -226,6 +257,7 @@ export function SettingsSection({
       <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
         {(
           [
+            ["xui", `پنل سنایی 3X-UI (${xuiPanels.length})`, <Server key="x" className="w-4 h-4" />],
             ["restore", "Restore دیتابیس قدیمی IBSng", <Database key="r" className="w-4 h-4" />],
             ["ras", `RAS & VSA (${rasList.length})`, <Router key="ras" className="w-4 h-4" />],
             ["ippool", `IP Pool (${ipPools.length})`, <Network key="ip" className="w-4 h-4" />],
@@ -247,6 +279,11 @@ export function SettingsSection({
           </button>
         ))}
       </div>
+
+      {/* 0. SANAEI 3X-UI PANELS */}
+      {subTab === "xui" && (
+        <XUIPanelsTab token={token} panels={xuiPanels} onRefresh={onRefresh} />
+      )}
 
       {/* 1. IBSng DATABASE RESTORE */}
       {subTab === "restore" && (

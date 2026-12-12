@@ -17,9 +17,37 @@ export interface AdminUser {
   role: string;
   deposit_balance: number;
   deposit_limit: number;
+  discount_percent: number;
+  max_users: number;
+  allowed_group_ids?: string[];
   comment: string;
   is_active: boolean;
   created_at: string;
+}
+
+export interface XUIPanel {
+  id: string;
+  name: string;
+  base_url: string;
+  username: string;
+  password?: string;
+  public_host: string;
+  sub_base_url: string;
+  insecure_tls: boolean;
+  is_active: boolean;
+  sync_interval_sec: number;
+  last_sync_at?: string | null;
+  last_status: string;
+  description: string;
+}
+
+export interface XUIInbound {
+  id: number;
+  remark: string;
+  protocol: string;
+  port: number;
+  enable: boolean;
+  client_count: number;
 }
 
 export interface DashboardStats {
@@ -72,6 +100,13 @@ export interface User {
   upload_kbps?: number | null;
   static_ip?: string;
   mac_binding?: string;
+  xui_panel_id?: string | null;
+  xui_inbound_id?: number;
+  xui_client_uuid?: string;
+  xui_sub_id?: string;
+  xui_email?: string;
+  xui_share_link?: string;
+  xui_sub_url?: string;
   comment: string;
   created_at: string;
 }
@@ -145,6 +180,8 @@ export interface UserGroup {
   rules?: ChargePlan["rules"];
   allowed_ras_ids: string[];
   allowed_protocols: string[];
+  xui_panel_id?: string | null;
+  xui_inbound_id?: number;
   description: string;
 }
 

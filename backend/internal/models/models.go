@@ -6,21 +6,43 @@ import (
 
 // Admin represents a system administrator, operator, or reseller (IBSng multi-admin RBAC).
 type Admin struct {
-	ID             string    `json:"id"`
-	LegacyIBSngID  *int      `json:"legacy_ibsng_id,omitempty"`
-	Username       string    `json:"username"`
-	PasswordHash   string    `json:"-"`
-	PasswordPlain  string    `json:"password,omitempty"` // Only accepted on create/update requests
-	FullName       string    `json:"full_name"`
-	Role           string    `json:"role"` // superadmin, admin, reseller, operator
-	ParentID       *string   `json:"parent_id,omitempty"`
-	DepositBalance float64   `json:"deposit_balance"`
-	DepositLimit   float64   `json:"deposit_limit"`
-	Permissions    []string  `json:"permissions"`
-	Comment        string    `json:"comment"`
-	IsActive       bool      `json:"is_active"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID              string    `json:"id"`
+	LegacyIBSngID   *int      `json:"legacy_ibsng_id,omitempty"`
+	Username        string    `json:"username"`
+	PasswordHash    string    `json:"-"`
+	PasswordPlain   string    `json:"password,omitempty"` // Only accepted on create/update requests
+	FullName        string    `json:"full_name"`
+	Role            string    `json:"role"` // superadmin, admin, reseller, operator
+	ParentID        *string   `json:"parent_id,omitempty"`
+	DepositBalance  float64   `json:"deposit_balance"`
+	DepositLimit    float64   `json:"deposit_limit"` // Allowed negative credit threshold (e.g. 500000)
+	DiscountPercent float64   `json:"discount_percent"`
+	MaxUsers        int       `json:"max_users"` // 0 = unlimited
+	AllowedGroupIDs []string  `json:"allowed_group_ids"`
+	Permissions     []string  `json:"permissions"`
+	Comment         string    `json:"comment"`
+	IsActive        bool      `json:"is_active"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// XUIPanel represents a connected Sanaei 3X-UI server.
+type XUIPanel struct {
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	BaseURL         string     `json:"base_url"`
+	Username        string     `json:"username"`
+	Password        string     `json:"password,omitempty"`
+	PublicHost      string     `json:"public_host"`
+	SubBaseURL      string     `json:"sub_base_url"`
+	InsecureTLS     bool       `json:"insecure_tls"`
+	IsActive        bool       `json:"is_active"`
+	SyncIntervalSec int        `json:"sync_interval_sec"`
+	LastSyncAt      *time.Time `json:"last_sync_at,omitempty"`
+	LastStatus      string     `json:"last_status"`
+	Description     string     `json:"description"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 // VSADictionaryEntry defines a custom or built-in RADIUS Vendor-Specific Attribute.
@@ -151,6 +173,8 @@ type UserGroup struct {
 	Rules               ChargeRules       `json:"rules"`
 	AllowedRASIDs       []string          `json:"allowed_ras_ids"`
 	AllowedProtocols    []string          `json:"allowed_protocols"`
+	XUIPanelID          *string           `json:"xui_panel_id,omitempty"`
+	XUIInboundID        int               `json:"xui_inbound_id"`
 	Attributes          map[string]string `json:"attributes"`
 	Description         string            `json:"description"`
 	CreatedAt           time.Time         `json:"created_at"`
@@ -213,6 +237,14 @@ type User struct {
 	MACBinding               string            `json:"mac_binding,omitempty"`
 	AllowedRASIDs            []string          `json:"allowed_ras_ids,omitempty"`
 	AllowedProtocols         []string          `json:"allowed_protocols,omitempty"`
+	XUIPanelID               *string           `json:"xui_panel_id,omitempty"`
+	XUIInboundID             int               `json:"xui_inbound_id"`
+	XUIClientUUID            string            `json:"xui_client_uuid,omitempty"`
+	XUISubID                 string            `json:"xui_sub_id,omitempty"`
+	XUIEmail                 string            `json:"xui_email,omitempty"`
+	XUIShareLink             string            `json:"xui_share_link,omitempty"`
+	XUISubURL                string            `json:"xui_sub_url,omitempty"`
+	XUILastSyncedBytes       int64             `json:"xui_last_synced_bytes"`
 	CustomAttributes         map[string]string `json:"custom_attributes"`
 	Comment                  string            `json:"comment"`
 	CreatedAt                time.Time         `json:"created_at"`

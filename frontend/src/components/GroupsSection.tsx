@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { CalendarClock, Infinity as InfinityIcon, Layers, Plus, Trash2, Edit3, Gauge } from "lucide-react";
-import { apiFetch, formatBytes, formatTrafficMode, IPPool, UserGroup } from "@/lib/api";
+import { CalendarClock, Infinity as InfinityIcon, Layers, Plus, Trash2, Edit3, Gauge, Server } from "lucide-react";
+import { apiFetch, formatBytes, formatTrafficMode, IPPool, UserGroup, XUIInbound, XUIPanel } from "@/lib/api";
 
 interface Props {
   token: string;
   groups: UserGroup[];
   ipPools: IPPool[];
+  xuiPanels?: XUIPanel[];
   onRefresh: () => void;
 }
 
@@ -22,11 +23,12 @@ const PRESETS = [
   { label: "۱ ماهه ۵۰G کل", name: "1-Month-50GB-Total", dur: 1, unit: "months", mode: "total", mGB: 0, tGB: 50, down: 20480, up: 10240, sim: 2, price: 95000 },
 ];
 
-export function GroupsSection({ token, groups, ipPools, onRefresh }: Props) {
+export function GroupsSection({ token, groups, ipPools, xuiPanels = [], onRefresh }: Props) {
   const [showForm, setShowForm] = useState(false);
   const [editID, setEditID] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<string>("");
   const [err, setErr] = useState("");
+  const [inbounds, setInbounds] = useState<XUIInbound[]>([]);
 
   const [form, setForm] = useState({
     name: "",
@@ -40,9 +42,26 @@ export function GroupsSection({ token, groups, ipPools, onRefresh }: Props) {
     upload_kbps: "10240",
     simultaneous_use: "2",
     ip_pool_id: "",
+    xui_panel_id: "",
+    xui_inbound_id: "0",
     price: "120000",
     description: "",
   });
+
+  async function selectXUIPanel(pid: string) {
+    setForm((f) => ({ ...f, xui_panel_id: pid, xui_inbound_id: "0" }));
+    setInbounds([]);
+    if (!pid) return;
+    try {
+      const list = await apiFetch<XUIInbound[]>(`/api/v1/xui-panels/${pid}/inbounds`, token);
+      setInbounds(list || []);
+      if (list && list.length > 0) {
+        setForm((f) => ({ ...f, xui_inbound_id: String(list[0].id) }));
+      }
+    } catch {
+      setInbounds([]);
+    }
+  }
 
   function applyPreset(p: (typeof PRESETS)[number]) {
     setEditID(null);
@@ -58,6 +77,8 @@ export function GroupsSection({ token, groups, ipPools, onRefresh }: Props) {
       upload_kbps: String(p.up),
       simultaneous_use: String(p.sim),
       ip_pool_id: ipPools[0]?.id || "",
+      xui_panel_id: "",
+      xui_inbound_id: "0",
       price: String(p.price),
       description: `قالب آماده ${p.label}`,
     });
@@ -78,9 +99,16 @@ export function GroupsSection({ token, groups, ipPools, onRefresh }: Props) {
       upload_kbps: String(g.upload_kbps || 0),
       simultaneous_use: String(g.simultaneous_use ?? 1),
       ip_pool_id: g.ip_pool_id || "",
+      xui_panel_id: g.xui_panel_id || "",
+      xui_inbound_id: String(g.xui_inbound_id || 0),
       price: String(g.price || 0),
       description: g.description || "",
     });
+    if (g.xui_panel_id) {
+      apiFetch<XUIInbound[]>(`/api/v1/xui-panels/${g.xui_panel_id}/inbounds`, token)
+        .then((l) => setInbounds(l || []))
+        .catch(() => setInbounds([]));
+    }
     setShowForm(true);
   }
 
@@ -99,6 +127,8 @@ export function GroupsSection({ token, groups, ipPools, onRefresh }: Props) {
       upload_kbps: parseInt(form.upload_kbps, 10) || 0,
       simultaneous_use: parseInt(form.simultaneous_use, 10) || 1,
       ip_pool_id: form.ip_pool_id || null,
+      xui_panel_id: form.xui_panel_id || null,
+      xui_inbound_id: parseInt(form.xui_inbound_id, 10) || 0,
       price: parseFloat(form.price) || 0,
       interim_interval_sec: 60,
       allowed_protocols: ["l2tp", "pptp", "sstp", "openvpn", "ocserv", "wireguard", "pppoe"],
@@ -239,6 +269,26 @@ export function GroupsSection({ token, groups, ipPools, onRefresh }: Props) {
             <label className="text-[11px] text-slate-400">قیمت (تومان)</label>
             <input type="number" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
           </div>
+          <div>
+            <label className="text-[11px] text-cyan-400 flex items-center gap-1"><Server className="w-3 h-3" /> پنل سنایی 3X-UI (اختیاری)</label>
+            <select value={form.xui_panel_id} onChange={(e) => selectXUIPanel(e.target.value)} className="w-full mt-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm">
+              <option value="">فقط RADIUS / بدون 3X-UI</option>
+              {xuiPanels.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
+          {form.xui_panel_id && (
+            <div>
+              <label className="text-[11px] text-cyan-400">Inbound پنل 3X-UI</label>
+              <select value={form.xui_inbound_id} onChange={(e) => setForm({ ...form, xui_inbound_id: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-cyan-500/40 px-3 py-2 text-sm">
+                <option value="0">انتخاب Inbound...</option>
+                {inbounds.map((inb) => (
+                  <option key={inb.id} value={inb.id}>#{inb.id} {inb.remark} ({inb.protocol}:{inb.port})</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="md:col-span-2">
             <label className="text-[11px] text-slate-400">توضیحات</label>
             <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />

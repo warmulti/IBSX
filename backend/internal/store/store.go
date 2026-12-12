@@ -37,6 +37,14 @@ type Repository interface {
 	CreateVSA(ctx context.Context, v *models.VSADictionaryEntry) error
 	DeleteVSA(ctx context.Context, id string) error
 
+	// Sanaei 3X-UI Panels
+	ListXUIPanels(ctx context.Context) ([]*models.XUIPanel, error)
+	GetXUIPanel(ctx context.Context, id string) (*models.XUIPanel, error)
+	CreateXUIPanel(ctx context.Context, p *models.XUIPanel) error
+	UpdateXUIPanel(ctx context.Context, p *models.XUIPanel) error
+	DeleteXUIPanel(ctx context.Context, id string) error
+	UpdateXUIPanelStatus(ctx context.Context, id string, syncedAt time.Time, status string) error
+
 	// IP Pools
 	ListIPPools(ctx context.Context) ([]*models.IPPool, error)
 	GetIPPool(ctx context.Context, id string) (*models.IPPool, error)

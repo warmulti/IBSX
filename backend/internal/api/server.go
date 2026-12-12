@@ -20,6 +20,7 @@ import (
 	"github.com/ibs-next/backend/internal/radius/dict"
 	"github.com/ibs-next/backend/internal/ras"
 	"github.com/ibs-next/backend/internal/store"
+	"github.com/ibs-next/backend/internal/xui"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -28,6 +29,7 @@ type Server struct {
 	Engine      *billing.Engine
 	RAS         *ras.Manager
 	Dict        *dict.Registry
+	XUI         *xui.Manager
 	JWTSecret   []byte
 	CORSOrigins []string
 
@@ -35,12 +37,13 @@ type Server struct {
 	sseClients map[chan string]struct{}
 }
 
-func NewServer(st store.Repository, eng *billing.Engine, rasMgr *ras.Manager, reg *dict.Registry, jwtSecret string, corsOrigins []string) *Server {
+func NewServer(st store.Repository, eng *billing.Engine, rasMgr *ras.Manager, reg *dict.Registry, xuiMgr *xui.Manager, jwtSecret string, corsOrigins []string) *Server {
 	s := &Server{
 		Store:       st,
 		Engine:      eng,
 		RAS:         rasMgr,
 		Dict:        reg,
+		XUI:         xuiMgr,
 		JWTSecret:   []byte(jwtSecret),
 		CORSOrigins: corsOrigins,
 		sseClients:  make(map[chan string]struct{}),
@@ -94,12 +97,22 @@ func (s *Server) Handler() http.Handler {
 	authed := func(h http.HandlerFunc) http.HandlerFunc {
 		return s.authMiddleware(h)
 	}
+	adminOnly := func(h http.HandlerFunc) http.HandlerFunc {
+		return s.authMiddleware(func(w http.ResponseWriter, r *http.Request) {
+			if isReseller(r) {
+				writeErr(w, http.StatusForbidden, "این بخش فقط برای ادمین اصلی مجاز است")
+				return
+			}
+			h(w, r)
+		})
+	}
 
 	mux.HandleFunc("GET /api/v1/auth/me", authed(s.handleMe))
 	mux.HandleFunc("GET /api/v1/dashboard/stats", authed(s.handleDashboardStats))
+	mux.HandleFunc("GET /api/v1/reseller/summary", authed(s.handleResellerSummary))
 	mux.HandleFunc("GET /api/v1/events/stream", authed(s.handleSSE))
 
-	// Users + IBSng User Info, Batch Create & Add User Saves
+	// Users + IBSng User Info, Batch Create, Add User Saves & 3X-UI Provisioning
 	mux.HandleFunc("GET /api/v1/users", authed(s.handleListUsers))
 	mux.HandleFunc("POST /api/v1/users", authed(s.handleCreateUser))
 	mux.HandleFunc("POST /api/v1/users/batch", authed(s.handleBatchCreateUsers))
@@ -111,52 +124,62 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/users/{id}/lock", authed(s.handleLockUser))
 	mux.HandleFunc("POST /api/v1/users/{id}/reset-monthly", authed(s.handleResetMonthly))
 	mux.HandleFunc("POST /api/v1/users/{id}/kick", authed(s.handleKickUser))
+	mux.HandleFunc("POST /api/v1/users/{id}/provision-xui", authed(s.handleProvisionUserXUI))
 
 	mux.HandleFunc("GET /api/v1/user-saves", authed(s.handleListUserSaves))
 	mux.HandleFunc("GET /api/v1/user-saves/{id}", authed(s.handleGetUserSave))
 
-	// Groups (1/3/6/12 Month, Unlimited, Monthly/Total Traffic)
+	// Groups (1/3/6/12 Month, Unlimited, Monthly/Total Traffic, optional 3X-UI binding)
 	mux.HandleFunc("GET /api/v1/groups", authed(s.handleListGroups))
-	mux.HandleFunc("POST /api/v1/groups", authed(s.handleCreateGroup))
-	mux.HandleFunc("PUT /api/v1/groups/{id}", authed(s.handleUpdateGroup))
-	mux.HandleFunc("DELETE /api/v1/groups/{id}", authed(s.handleDeleteGroup))
+	mux.HandleFunc("POST /api/v1/groups", adminOnly(s.handleCreateGroup))
+	mux.HandleFunc("PUT /api/v1/groups/{id}", adminOnly(s.handleUpdateGroup))
+	mux.HandleFunc("DELETE /api/v1/groups/{id}", adminOnly(s.handleDeleteGroup))
 
 	// Admins & Resellers
-	mux.HandleFunc("GET /api/v1/admins", authed(s.handleListAdmins))
-	mux.HandleFunc("POST /api/v1/admins", authed(s.handleCreateAdmin))
-	mux.HandleFunc("PUT /api/v1/admins/{id}", authed(s.handleUpdateAdmin))
-	mux.HandleFunc("DELETE /api/v1/admins/{id}", authed(s.handleDeleteAdmin))
-	mux.HandleFunc("POST /api/v1/admins/{id}/deposit", authed(s.handleChangeDeposit))
+	mux.HandleFunc("GET /api/v1/admins", adminOnly(s.handleListAdmins))
+	mux.HandleFunc("POST /api/v1/admins", adminOnly(s.handleCreateAdmin))
+	mux.HandleFunc("PUT /api/v1/admins/{id}", adminOnly(s.handleUpdateAdmin))
+	mux.HandleFunc("DELETE /api/v1/admins/{id}", adminOnly(s.handleDeleteAdmin))
+	mux.HandleFunc("POST /api/v1/admins/{id}/deposit", adminOnly(s.handleChangeDeposit))
+
+	// Sanaei 3X-UI Panels
+	mux.HandleFunc("GET /api/v1/xui-panels", authed(s.handleListXUIPanels))
+	mux.HandleFunc("POST /api/v1/xui-panels", adminOnly(s.handleCreateXUIPanel))
+	mux.HandleFunc("PUT /api/v1/xui-panels/{id}", adminOnly(s.handleUpdateXUIPanel))
+	mux.HandleFunc("DELETE /api/v1/xui-panels/{id}", adminOnly(s.handleDeleteXUIPanel))
+	mux.HandleFunc("POST /api/v1/xui-panels/{id}/test", adminOnly(s.handleTestXUIPanel))
+	mux.HandleFunc("GET /api/v1/xui-panels/{id}/inbounds", authed(s.handleListXUIInbounds))
+	mux.HandleFunc("POST /api/v1/xui-panels/{id}/sync", adminOnly(s.handleSyncXUIPanel))
 
 	// Charge Plans
 	mux.HandleFunc("GET /api/v1/plans", authed(s.handleListPlans))
-	mux.HandleFunc("POST /api/v1/plans", authed(s.handleCreatePlan))
-	mux.HandleFunc("PUT /api/v1/plans/{id}", authed(s.handleUpdatePlan))
-	mux.HandleFunc("DELETE /api/v1/plans/{id}", authed(s.handleDeletePlan))
+	mux.HandleFunc("POST /api/v1/plans", adminOnly(s.handleCreatePlan))
+	mux.HandleFunc("PUT /api/v1/plans/{id}", adminOnly(s.handleUpdatePlan))
+	mux.HandleFunc("DELETE /api/v1/plans/{id}", adminOnly(s.handleDeletePlan))
 
 	// IP Pools
 	mux.HandleFunc("GET /api/v1/ip-pools", authed(s.handleListIPPools))
-	mux.HandleFunc("POST /api/v1/ip-pools", authed(s.handleCreateIPPool))
-	mux.HandleFunc("DELETE /api/v1/ip-pools/{id}", authed(s.handleDeleteIPPool))
+	mux.HandleFunc("POST /api/v1/ip-pools", adminOnly(s.handleCreateIPPool))
+	mux.HandleFunc("DELETE /api/v1/ip-pools/{id}", adminOnly(s.handleDeleteIPPool))
 
 	// RAS / NAS Devices
-	mux.HandleFunc("GET /api/v1/ras", authed(s.handleListRAS))
-	mux.HandleFunc("POST /api/v1/ras", authed(s.handleCreateRAS))
-	mux.HandleFunc("PUT /api/v1/ras/{id}", authed(s.handleUpdateRAS))
-	mux.HandleFunc("DELETE /api/v1/ras/{id}", authed(s.handleDeleteRAS))
+	mux.HandleFunc("GET /api/v1/ras", adminOnly(s.handleListRAS))
+	mux.HandleFunc("POST /api/v1/ras", adminOnly(s.handleCreateRAS))
+	mux.HandleFunc("PUT /api/v1/ras/{id}", adminOnly(s.handleUpdateRAS))
+	mux.HandleFunc("DELETE /api/v1/ras/{id}", adminOnly(s.handleDeleteRAS))
 	mux.HandleFunc("GET /api/v1/ras/vendors", authed(s.handleListVendors))
-	mux.HandleFunc("POST /api/v1/ras/{id}/test", authed(s.handleTestRAS))
-	mux.HandleFunc("GET /api/v1/ras/{id}/remote-sessions", authed(s.handleRemoteSessions))
+	mux.HandleFunc("POST /api/v1/ras/{id}/test", adminOnly(s.handleTestRAS))
+	mux.HandleFunc("GET /api/v1/ras/{id}/remote-sessions", adminOnly(s.handleRemoteSessions))
 
 	// VSA Dictionaries
-	mux.HandleFunc("GET /api/v1/dictionaries", authed(s.handleListDictionaries))
-	mux.HandleFunc("POST /api/v1/dictionaries", authed(s.handleCreateDictionary))
-	mux.HandleFunc("DELETE /api/v1/dictionaries/{id}", authed(s.handleDeleteDictionary))
+	mux.HandleFunc("GET /api/v1/dictionaries", adminOnly(s.handleListDictionaries))
+	mux.HandleFunc("POST /api/v1/dictionaries", adminOnly(s.handleCreateDictionary))
+	mux.HandleFunc("DELETE /api/v1/dictionaries/{id}", adminOnly(s.handleDeleteDictionary))
 
 	// Online Sessions
 	mux.HandleFunc("GET /api/v1/sessions", authed(s.handleListSessions))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/kick", authed(s.handleKickSession))
-	mux.HandleFunc("POST /api/v1/sessions/{id}/rate-limit", authed(s.handleChangeSessionRate))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/rate-limit", adminOnly(s.handleChangeSessionRate))
 
 	// Reports & Logs
 	mux.HandleFunc("GET /api/v1/logs/connections", authed(s.handleListConnectionLogs))
@@ -164,11 +187,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/logs/auth", authed(s.handleListAuthLogs))
 	mux.HandleFunc("GET /api/v1/logs/credit", authed(s.handleListCreditLogs))
 	mux.HandleFunc("GET /api/v1/logs/deposits", authed(s.handleListDepositLogs))
-	mux.HandleFunc("GET /api/v1/logs/audit", authed(s.handleListAuditLogs))
+	mux.HandleFunc("GET /api/v1/logs/audit", adminOnly(s.handleListAuditLogs))
 
 	// Settings: Clean Reports & IBSng Database Restore
-	mux.HandleFunc("POST /api/v1/settings/clean-reports", authed(s.handleCleanReports))
-	mux.HandleFunc("POST /api/v1/settings/restore-ibsng", authed(s.handleRestoreIBSng))
+	mux.HandleFunc("POST /api/v1/settings/clean-reports", adminOnly(s.handleCleanReports))
+	mux.HandleFunc("POST /api/v1/settings/restore-ibsng", adminOnly(s.handleRestoreIBSng))
 
 	return s.corsMiddleware(mux)
 }
@@ -289,6 +312,16 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if isReseller(r) {
+		c := getClaims(r)
+		filtered := make([]*models.User, 0, len(list))
+		for _, u := range list {
+			if u.OwnerAdminID != nil && *u.OwnerAdminID == c.AdminID {
+				filtered = append(filtered, u)
+			}
+		}
+		list = filtered
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 
@@ -297,6 +330,10 @@ func (s *Server) handleUserInfoByUsername(w http.ResponseWriter, r *http.Request
 	u, err := s.Store.GetUserByUsername(r.Context(), uname)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if !canAccessUser(r, u) {
+		writeErr(w, http.StatusForbidden, "شما فقط به کاربران خودتان دسترسی دارید")
 		return
 	}
 	var grp *models.UserGroup
@@ -329,6 +366,22 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "username and password_plain are required")
 		return
 	}
+	if err := s.checkResellerGroupAndQuota(r.Context(), r, u.GroupID, 1); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+
+	var grp *models.UserGroup
+	if u.GroupID != nil && *u.GroupID != "" {
+		grp, _ = s.Store.GetGroup(r.Context(), *u.GroupID)
+	}
+	if grp != nil && grp.Price > 0 {
+		if err := s.chargeReseller(r.Context(), r, grp.Price, "create_user", fmt.Sprintf("ساخت کاربر %s (گروه %s)", u.Username, grp.Name)); err != nil {
+			writeErr(w, http.StatusPaymentRequired, err.Error())
+			return
+		}
+	}
+
 	claims := getClaims(r)
 	u.OwnerAdminID = &claims.AdminID
 	if err := s.Store.CreateUser(r.Context(), &u); err != nil {
@@ -339,6 +392,20 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	// Auto-provision on Sanaei 3X-UI if user or group is linked to a 3X-UI panel + inbound!
+	if s.XUI != nil {
+		pID, inbID := "", 0
+		if u.XUIPanelID != nil && *u.XUIPanelID != "" && u.XUIInboundID > 0 {
+			pID, inbID = *u.XUIPanelID, u.XUIInboundID
+		} else if grp != nil && grp.XUIPanelID != nil && *grp.XUIPanelID != "" && grp.XUIInboundID > 0 {
+			pID, inbID = *grp.XUIPanelID, grp.XUIInboundID
+		}
+		if pID != "" && inbID > 0 {
+			_ = s.XUI.ProvisionUser(r.Context(), &u, grp, pID, inbID)
+		}
+	}
+
 	s.audit(r, "create_user", "user", u.Username, map[string]string{"traffic_mode": u.TrafficMode})
 	writeJSON(w, http.StatusCreated, u)
 }
@@ -380,6 +447,18 @@ func (s *Server) handleBatchCreateUsers(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	if err := s.checkResellerGroupAndQuota(r.Context(), r, groupIDPtr, body.Count); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if grp != nil && grp.Price > 0 {
+		totalCost := grp.Price * float64(body.Count)
+		if err := s.chargeReseller(r.Context(), r, totalCost, "batch_create_users", fmt.Sprintf("ساخت دسته‌ای %d کاربر در گروه %s", body.Count, grp.Name)); err != nil {
+			writeErr(w, http.StatusPaymentRequired, err.Error())
+			return
+		}
+	}
+
 	claims := getClaims(r)
 	save := &models.AddUserSave{
 		AdminID:       claims.AdminID,
@@ -396,7 +475,6 @@ func (s *Server) handleBatchCreateUsers(w http.ResponseWriter, r *http.Request) 
 
 	for i := 0; i < body.Count; i++ {
 		uname := fmt.Sprintf("%s%04d", body.Prefix, start+i)
-		// Avoid collisions by suffixing random digits if taken
 		if _, err := s.Store.GetUserByUsername(r.Context(), uname); err == nil {
 			uname = fmt.Sprintf("%s_%s", body.Prefix, randomDigits(6))
 		}
@@ -418,6 +496,9 @@ func (s *Server) handleBatchCreateUsers(w http.ResponseWriter, r *http.Request) 
 			u.CreditBalance = grp.Price
 		}
 		if err := s.Store.CreateUser(r.Context(), u); err == nil {
+			if s.XUI != nil && grp != nil && grp.XUIPanelID != nil && *grp.XUIPanelID != "" && grp.XUIInboundID > 0 {
+				_ = s.XUI.ProvisionUser(r.Context(), u, grp, *grp.XUIPanelID, grp.XUIInboundID)
+			}
 			save.Details = append(save.Details, models.AddUserSaveDetail{
 				UserID:        u.ID,
 				Username:      u.Username,
@@ -444,6 +525,16 @@ func (s *Server) handleListUserSaves(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if isReseller(r) {
+		c := getClaims(r)
+		var mine []*models.AddUserSave
+		for _, sv := range list {
+			if sv.AdminID == c.AdminID {
+				mine = append(mine, sv)
+			}
+		}
+		list = mine
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 
@@ -451,6 +542,10 @@ func (s *Server) handleGetUserSave(w http.ResponseWriter, r *http.Request) {
 	sv, err := s.Store.GetAddUserSave(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "save batch not found")
+		return
+	}
+	if isReseller(r) && sv.AdminID != getClaims(r).AdminID {
+		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
 		return
 	}
 	writeJSON(w, http.StatusOK, sv)
@@ -462,19 +557,36 @@ func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "user not found")
 		return
 	}
+	if !canAccessUser(r, u) {
+		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
+		return
+	}
 	writeJSON(w, http.StatusOK, u)
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	existing, err := s.Store.GetUser(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if !canAccessUser(r, existing) {
+		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
+		return
+	}
 	var u models.User
 	if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	u.ID = r.PathValue("id")
+	u.ID = existing.ID
+	u.OwnerAdminID = existing.OwnerAdminID
 	if err := s.Store.UpdateUser(r.Context(), &u); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if s.XUI != nil {
+		_ = s.XUI.SyncUserState(r.Context(), &u)
 	}
 	s.audit(r, "update_user", "user", u.Username, map[string]string{"status": u.Status})
 	writeJSON(w, http.StatusOK, u)
@@ -482,11 +594,23 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	u, err := s.Store.GetUser(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if !canAccessUser(r, u) {
+		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
+		return
+	}
+	if s.XUI != nil {
+		_ = s.XUI.DeleteUserFromPanel(r.Context(), u)
+	}
 	if err := s.Store.DeleteUser(r.Context(), id); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, "delete_user", "user", id, nil)
+	s.audit(r, "delete_user", "user", u.Username, nil)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -504,6 +628,10 @@ func (s *Server) handleLockUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "user not found")
 		return
 	}
+	if !canAccessUser(r, u) {
+		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
+		return
+	}
 	if body.Lock {
 		u.Status = "locked"
 		u.LockReason = body.Reason
@@ -515,6 +643,9 @@ func (s *Server) handleLockUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.XUI != nil {
+		_ = s.XUI.SyncUserState(r.Context(), u)
+	}
 	s.audit(r, "lock_user", "user", u.Username, map[string]string{"locked": strconv.FormatBool(body.Lock), "reason": body.Reason})
 	writeJSON(w, http.StatusOK, u)
 }
@@ -525,12 +656,19 @@ func (s *Server) handleResetMonthly(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "user not found")
 		return
 	}
+	if !canAccessUser(r, u) {
+		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
+		return
+	}
 	u.MonthlyTrafficUsedBytes = 0
 	next := time.Now().AddDate(0, 1, 0)
 	u.MonthlyResetAt = &next
 	if err := s.Store.UpdateUser(r.Context(), u); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if s.XUI != nil {
+		_ = s.XUI.ResetUserTraffic(r.Context(), u)
 	}
 	s.audit(r, "reset_monthly_traffic", "user", u.Username, nil)
 	writeJSON(w, http.StatusOK, u)
@@ -557,6 +695,32 @@ func (s *Server) handleRechargeUser(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "user not found")
 		return
+	}
+	if !canAccessUser(r, u) {
+		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
+		return
+	}
+
+	// Calculate renewal cost for resellers based on group price
+	if isReseller(r) {
+		var grp *models.UserGroup
+		gid := u.GroupID
+		if body.GroupID != nil && *body.GroupID != "" {
+			gid = body.GroupID
+		}
+		if gid != nil && *gid != "" {
+			grp, _ = s.Store.GetGroup(r.Context(), *gid)
+		}
+		if grp != nil && grp.Price > 0 {
+			mult := 1.0
+			if body.AddMonths > 0 && grp.DurationValue > 0 && grp.DurationUnit == "months" {
+				mult = float64(body.AddMonths) / float64(grp.DurationValue)
+			}
+			if err := s.chargeReseller(r.Context(), r, grp.Price*mult, "recharge_user", fmt.Sprintf("تمدید کاربر %s (%s)", u.Username, body.Comment)); err != nil {
+				writeErr(w, http.StatusPaymentRequired, err.Error())
+				return
+			}
+		}
 	}
 
 	deltaBytes := int64(body.AddTrafficGB * 1024 * 1024 * 1024)
@@ -605,6 +769,12 @@ func (s *Server) handleRechargeUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.XUI != nil {
+		if body.ResetUsage || body.ResetMonthlyUsage {
+			_ = s.XUI.ResetUserTraffic(r.Context(), u)
+		}
+		_ = s.XUI.SyncUserState(r.Context(), u)
+	}
 	claims := getClaims(r)
 	_ = s.Store.AppendCreditLog(r.Context(), &models.CreditLog{
 		UserID:        u.ID,
@@ -627,6 +797,10 @@ func (s *Server) handleKickUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "user not found")
 		return
 	}
+	if !canAccessUser(r, u) {
+		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
+		return
+	}
 	sessions, _ := s.Store.ListUserActiveSessions(r.Context(), u.Username)
 	kicked := 0
 	var errs []string
@@ -646,6 +820,21 @@ func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if isReseller(r) {
+		if adm, err := s.Store.GetAdmin(r.Context(), getClaims(r).AdminID); err == nil && len(adm.AllowedGroupIDs) > 0 {
+			allowed := make(map[string]bool)
+			for _, id := range adm.AllowedGroupIDs {
+				allowed[id] = true
+			}
+			var filtered []*models.UserGroup
+			for _, g := range list {
+				if allowed[g.ID] {
+					filtered = append(filtered, g)
+				}
+			}
+			list = filtered
+		}
 	}
 	writeJSON(w, http.StatusOK, list)
 }
@@ -1019,6 +1208,23 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if isReseller(r) {
+		c := getClaims(r)
+		allUsers, _ := s.Store.ListUsers(r.Context(), "", "", "")
+		owned := make(map[string]bool)
+		for _, u := range allUsers {
+			if u.OwnerAdminID != nil && *u.OwnerAdminID == c.AdminID {
+				owned[strings.ToLower(u.Username)] = true
+			}
+		}
+		var mine []*models.ActiveSession
+		for _, sess := range list {
+			if owned[strings.ToLower(sess.Username)] {
+				mine = append(mine, sess)
+			}
+		}
+		list = mine
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 
@@ -1112,7 +1318,11 @@ func (s *Server) handleListCreditLogs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListDepositLogs(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := s.Store.ListDepositLogs(r.Context(), r.URL.Query().Get("admin"), limit)
+	targetAdmin := r.URL.Query().Get("admin")
+	if isReseller(r) {
+		targetAdmin = getClaims(r).Username
+	}
+	list, err := s.Store.ListDepositLogs(r.Context(), targetAdmin, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

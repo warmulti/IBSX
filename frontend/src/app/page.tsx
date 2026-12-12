@@ -35,11 +35,13 @@ import {
   User,
   UserGroup,
   VSADef,
+  XUIPanel,
 } from "@/lib/api";
 import { UsersSection, UserSubTab } from "@/components/UsersSection";
 import { GroupsSection } from "@/components/GroupsSection";
 import { GraphsSection, ReportsSection, ReportSubTab } from "@/components/ReportsGraphsSection";
 import { AdminsSection, SettingsSection, SettingSubTab } from "@/components/AdminSettingsSection";
+import { ResellerPortal } from "@/components/ResellerPortal";
 
 type MainNav = "home" | "user" | "group" | "report" | "graph" | "admin" | "setting";
 
@@ -65,6 +67,7 @@ export default function HomePage() {
   const [plans, setPlans] = useState<ChargePlan[]>([]);
   const [ipPools, setIPPools] = useState<IPPool[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
+  const [xuiPanels, setXuiPanels] = useState<XUIPanel[]>([]);
   const [rasList, setRasList] = useState<RASDevice[]>([]);
   const [vendors, setVendors] = useState<string[]>([]);
   const [dictionaries, setDictionaries] = useState<{ builtin: VSADef[]; custom: VSADef[] }>({ builtin: [], custom: [] });
@@ -83,24 +86,25 @@ export default function HomePage() {
 
   const loadAll = useCallback(async (tok: string) => {
     try {
-      const [st, us, gr, sv, pl, ip, ad, rl, vn, dt, ss, al, cl, ug, cr, dp, au] = await Promise.all([
+      const [st, us, gr, sv, pl, ip, ad, xp, rl, vn, dt, ss, al, cl, ug, cr, dp, au] = await Promise.all([
         apiFetch<DashboardStats>("/api/v1/dashboard/stats", tok),
         apiFetch<User[]>("/api/v1/users", tok),
         apiFetch<UserGroup[]>("/api/v1/groups", tok),
         apiFetch<AddUserSave[]>("/api/v1/user-saves?limit=50", tok),
         apiFetch<ChargePlan[]>("/api/v1/plans", tok),
         apiFetch<IPPool[]>("/api/v1/ip-pools", tok),
-        apiFetch<AdminUser[]>("/api/v1/admins", tok),
-        apiFetch<RASDevice[]>("/api/v1/ras", tok),
+        apiFetch<AdminUser[]>("/api/v1/admins", tok).catch(() => []),
+        apiFetch<XUIPanel[]>("/api/v1/xui-panels", tok).catch(() => []),
+        apiFetch<RASDevice[]>("/api/v1/ras", tok).catch(() => []),
         apiFetch<{ vendors: string[] }>("/api/v1/ras/vendors", tok),
-        apiFetch<{ builtin: VSADef[]; custom: VSADef[] }>("/api/v1/dictionaries", tok),
+        apiFetch<{ builtin: VSADef[]; custom: VSADef[] }>("/api/v1/dictionaries", tok).catch(() => ({ builtin: [], custom: [] })),
         apiFetch<ActiveSession[]>("/api/v1/sessions", tok),
         apiFetch<AuthLog[]>("/api/v1/logs/auth?limit=100", tok),
         apiFetch<ConnectionLog[]>("/api/v1/logs/connections?limit=100", tok),
         apiFetch<UsageSummary[]>("/api/v1/reports/usages?limit=100", tok),
         apiFetch<CreditLog[]>("/api/v1/logs/credit?limit=100", tok),
         apiFetch<DepositLog[]>("/api/v1/logs/deposits?limit=100", tok),
-        apiFetch<AuditLog[]>("/api/v1/logs/audit?limit=100", tok),
+        apiFetch<AuditLog[]>("/api/v1/logs/audit?limit=100", tok).catch(() => []),
       ]);
       setStats(st);
       setUsers(us || []);
@@ -109,6 +113,7 @@ export default function HomePage() {
       setPlans(pl || []);
       setIPPools(ip || []);
       setAdmins(ad || []);
+      setXuiPanels(xp || []);
       setRasList(rl || []);
       setVendors(vn.vendors || []);
       setDictionaries(dt || { builtin: [], custom: [] });
@@ -173,12 +178,12 @@ export default function HomePage() {
               <Shield className="w-7 h-7" />
             </div>
             <h1 className="text-2xl font-extrabold text-white">IBS-Next <span className="text-cyan-400">AAA</span></h1>
-            <p className="text-xs text-slate-400">نسخه کامل هم‌سطح IBSng با دیتابیس PostgreSQL و پشتیبانی تمام RASها</p>
+            <p className="text-xs text-slate-400">ورود ادمین اصلی و نمایندگان (Resellers) • RADIUS + سنایی 3X-UI</p>
           </div>
           {loginErr && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs text-center">{loginErr}</div>}
           <div className="space-y-3">
             <div>
-              <label className="text-xs text-slate-400 block mb-1.5">نام کاربری ادمین</label>
+              <label className="text-xs text-slate-400 block mb-1.5">نام کاربری (ادمین یا نماینده)</label>
               <input required value={username} onChange={(e) => setUsername(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm font-mono" />
             </div>
             <div>
@@ -192,6 +197,11 @@ export default function HomePage() {
         </form>
       </main>
     );
+  }
+
+  // Dedicated Reseller Portal when logged in as a reseller
+  if (me?.role === "reseller") {
+    return <ResellerPortal token={token} me={me} onLogout={logout} />;
   }
 
   // Exact IBSng top navigation: HOME | USER | GROUP | REPORT | GRAPH | ADMIN | SETTING
@@ -295,13 +305,13 @@ export default function HomePage() {
                 ]}
               />
               <HomeCard
-                title="Setting & IBSng Restore (تنظیمات و ریستور)"
+                title="Setting, 3X-UI & IBSng Restore"
                 icon={<Database className="w-4 h-4 text-emerald-400" />}
                 links={[
+                  ["★ اتصال به پنل سنایی 3X-UI (VLESS/VMess/Trojan)", () => jump("setting", "xui")],
                   ["★ Restore دیتابیس قدیمی IBSng (.sql/.dump)", () => jump("setting", "restore")],
                   ["RAS & VSA Dictionaries (میکروتیک و همه RASها)", () => jump("setting", "ras")],
-                  ["IP Pool (مدیریت رنج IP)", () => jump("setting", "ippool")],
-                  ["Charge Rules & Clean Reports", () => jump("setting", "clean")],
+                  ["IP Pool & Clean Reports", () => jump("setting", "ippool")],
                 ]}
               />
               <HomeCard
@@ -342,12 +352,13 @@ export default function HomePage() {
             users={users}
             groups={groups}
             saves={saves}
+            xuiPanels={xuiPanels}
             onRefresh={() => loadAll(token)}
           />
         )}
 
         {nav === "group" && (
-          <GroupsSection token={token} groups={groups} ipPools={ipPools} onRefresh={() => loadAll(token)} />
+          <GroupsSection token={token} groups={groups} ipPools={ipPools} xuiPanels={xuiPanels} onRefresh={() => loadAll(token)} />
         )}
 
         {nav === "report" && (
@@ -375,6 +386,7 @@ export default function HomePage() {
             token={token}
             subTab={settingSub}
             onSubTab={setSettingSub}
+            xuiPanels={xuiPanels}
             rasList={rasList}
             vendors={vendors}
             dictionaries={dictionaries}

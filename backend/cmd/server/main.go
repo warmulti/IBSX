@@ -16,6 +16,7 @@ import (
 	"github.com/ibs-next/backend/internal/radius/dict"
 	"github.com/ibs-next/backend/internal/ras"
 	"github.com/ibs-next/backend/internal/store"
+	"github.com/ibs-next/backend/internal/xui"
 )
 
 func main() {
@@ -79,8 +80,12 @@ func main() {
 		log.Fatalf("[FATAL] RADIUS server start failed: %v", err)
 	}
 
+	// 5.5 Initialize Sanaei 3X-UI Manager & background traffic syncer
+	xuiMgr := xui.NewManager(repo)
+	xuiMgr.StartSyncLoop(ctx, 60*time.Second)
+
 	// 6. Start REST API + SSE Server
-	apiServer := api.NewServer(repo, engine, rasMgr, dictReg, cfg.JWTSecret, cfg.CORSOrigins)
+	apiServer := api.NewServer(repo, engine, rasMgr, dictReg, xuiMgr, cfg.JWTSecret, cfg.CORSOrigins)
 	httpSrv := &http.Server{
 		Addr:              cfg.APIListenAddr,
 		Handler:           apiServer.Handler(),

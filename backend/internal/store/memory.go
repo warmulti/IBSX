@@ -17,6 +17,7 @@ type MemoryStore struct {
 	mu        sync.RWMutex
 	admins    map[string]*models.Admin
 	ras       map[string]*models.RASDevice
+	xuiPanels map[string]*models.XUIPanel
 	vsas      map[string]*models.VSADictionaryEntry
 	pools     map[string]*models.IPPool
 	plans     map[string]*models.ChargePlan
@@ -33,9 +34,10 @@ type MemoryStore struct {
 
 func NewMemoryStore(defaultAdminUser, defaultAdminPass string) *MemoryStore {
 	s := &MemoryStore{
-		admins:   make(map[string]*models.Admin),
-		ras:      make(map[string]*models.RASDevice),
-		vsas:     make(map[string]*models.VSADictionaryEntry),
+		admins:    make(map[string]*models.Admin),
+		ras:       make(map[string]*models.RASDevice),
+		xuiPanels: make(map[string]*models.XUIPanel),
+		vsas:      make(map[string]*models.VSADictionaryEntry),
 		pools:    make(map[string]*models.IPPool),
 		plans:    make(map[string]*models.ChargePlan),
 		groups:   make(map[string]*models.UserGroup),
@@ -394,6 +396,85 @@ func (s *MemoryStore) DeleteVSA(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.vsas, id)
+	return nil
+}
+
+// --- Sanaei 3X-UI Panels ---
+func (s *MemoryStore) ListXUIPanels(_ context.Context) ([]*models.XUIPanel, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*models.XUIPanel, 0, len(s.xuiPanels))
+	for _, p := range s.xuiPanels {
+		cp := *p
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *MemoryStore) GetXUIPanel(_ context.Context, id string) (*models.XUIPanel, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p, ok := s.xuiPanels[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *p
+	return &cp, nil
+}
+
+func (s *MemoryStore) CreateXUIPanel(_ context.Context, p *models.XUIPanel) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ex := range s.xuiPanels {
+		if strings.EqualFold(ex.Name, p.Name) {
+			return ErrConflict
+		}
+	}
+	if p.ID == "" {
+		p.ID = uuid.NewString()
+	}
+	if p.SyncIntervalSec <= 0 {
+		p.SyncIntervalSec = 60
+	}
+	now := time.Now()
+	p.CreatedAt, p.UpdatedAt = now, now
+	cp := *p
+	s.xuiPanels[p.ID] = &cp
+	return nil
+}
+
+func (s *MemoryStore) UpdateXUIPanel(_ context.Context, p *models.XUIPanel) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex, ok := s.xuiPanels[p.ID]
+	if !ok {
+		return ErrNotFound
+	}
+	p.CreatedAt = ex.CreatedAt
+	p.UpdatedAt = time.Now()
+	if p.Password == "" {
+		p.Password = ex.Password
+	}
+	cp := *p
+	s.xuiPanels[p.ID] = &cp
+	return nil
+}
+
+func (s *MemoryStore) DeleteXUIPanel(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.xuiPanels, id)
+	return nil
+}
+
+func (s *MemoryStore) UpdateXUIPanelStatus(_ context.Context, id string, syncedAt time.Time, status string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.xuiPanels[id]; ok {
+		p.LastSyncAt = &syncedAt
+		p.LastStatus = status
+	}
 	return nil
 }
 

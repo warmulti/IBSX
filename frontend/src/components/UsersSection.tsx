@@ -14,6 +14,9 @@ import {
   UserCheck,
   Users,
   FileSpreadsheet,
+  Copy,
+  Link2,
+  Server,
 } from "lucide-react";
 import {
   ActiveSession,
@@ -27,6 +30,8 @@ import {
   formatTrafficMode,
   User,
   UserGroup,
+  XUIInbound,
+  XUIPanel,
 } from "@/lib/api";
 
 export type UserSubTab = "info" | "search" | "add" | "saves";
@@ -38,6 +43,8 @@ interface Props {
   users: User[];
   groups: UserGroup[];
   saves: AddUserSave[];
+  xuiPanels?: XUIPanel[];
+  resellerDiscount?: number;
   onRefresh: () => void;
 }
 
@@ -48,6 +55,8 @@ export function UsersSection({
   users,
   groups,
   saves,
+  xuiPanels = [],
+  resellerDiscount = 0,
   onRefresh,
 }: Props) {
   const [search, setSearch] = useState("");
@@ -94,6 +103,30 @@ export function UsersSection({
     comment: "ساخت دسته‌ای",
   });
   const [selectedSave, setSelectedSave] = useState<AddUserSave | null>(null);
+  const [provPanelID, setProvPanelID] = useState("");
+  const [provInbounds, setProvInbounds] = useState<XUIInbound[]>([]);
+  const [provInboundID, setProvInboundID] = useState("");
+  const [copiedText, setCopiedText] = useState("");
+
+  async function loadPanelInbounds(panelID: string) {
+    setProvPanelID(panelID);
+    setProvInboundID("");
+    setProvInbounds([]);
+    if (!panelID) return;
+    try {
+      const list = await apiFetch<XUIInbound[]>(`/api/v1/xui-panels/${panelID}/inbounds`, token);
+      setProvInbounds(list || []);
+      if (list && list.length > 0) setProvInboundID(String(list[0].id));
+    } catch {
+      setProvInbounds([]);
+    }
+  }
+
+  function copyLink(text: string, label: string) {
+    navigator.clipboard.writeText(text);
+    setCopiedText(label);
+    setTimeout(() => setCopiedText(""), 2000);
+  }
 
   const groupMap = new Map(groups.map((g) => [g.id, g]));
 
@@ -358,6 +391,104 @@ export function UsersSection({
                   <InfoBox label="IP ثابت / قفل MAC" value={`${userInfo.user.static_ip || "Pool"} / ${userInfo.user.mac_binding || "آزاد"}`} />
                   <InfoBox label="توضیحات / دلیل قفل" value={userInfo.user.lock_reason || userInfo.user.comment || "—"} />
                 </div>
+
+                {/* Sanaei 3X-UI Link & One-Click Provisioning Card */}
+                <div className="p-4 rounded-xl bg-slate-950/90 border border-cyan-500/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                      <Server className="w-4 h-4" />
+                      اتصال سنایی 3X-UI (VLESS / VMess / Trojan)
+                    </h4>
+                    {copiedText && <span className="text-[11px] text-emerald-400">✓ {copiedText} کپی شد</span>}
+                  </div>
+
+                  {userInfo.user.xui_share_link ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          readOnly
+                          value={userInfo.user.xui_share_link}
+                          className="flex-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-[11px] font-mono text-emerald-300 dir-ltr text-left"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => copyLink(userInfo.user.xui_share_link || "", "لینک اتصال")}
+                          className="px-3 py-2 rounded-lg bg-cyan-500 text-slate-950 font-bold text-xs flex items-center gap-1 shrink-0"
+                        >
+                          <Copy className="w-3.5 h-3.5" /> کپی لینک
+                        </button>
+                      </div>
+                      {userInfo.user.xui_sub_url && (
+                        <div className="flex items-center gap-2">
+                          <input
+                            readOnly
+                            value={userInfo.user.xui_sub_url}
+                            className="flex-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-[11px] font-mono text-violet-300 dir-ltr text-left"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => copyLink(userInfo.user.xui_sub_url || "", "لینک ساب")}
+                            className="px-3 py-1.5 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-500/30 text-xs flex items-center gap-1 shrink-0"
+                          >
+                            <Link2 className="w-3.5 h-3.5" /> کپی Sub
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-400">
+                      این کاربر هنوز روی پنل سنایی 3X-UI ساخته نشده است.
+                    </div>
+                  )}
+
+                  {xuiPanels.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <select
+                        value={provPanelID}
+                        onChange={(e) => loadPanelInbounds(e.target.value)}
+                        className="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="">انتخاب سرور 3X-UI...</option>
+                        {xuiPanels.map((p) => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={provInboundID}
+                        onChange={(e) => setProvInboundID(e.target.value)}
+                        className="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="">انتخاب Inbound...</option>
+                        {provInbounds.map((inb) => (
+                          <option key={inb.id} value={inb.id}>#{inb.id} {inb.remark} ({inb.protocol}:{inb.port})</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setErr("");
+                          try {
+                            await apiFetch(`/api/v1/users/${userInfo.user.id}/provision-xui`, token, {
+                              method: "POST",
+                              body: JSON.stringify({
+                                xui_panel_id: provPanelID,
+                                xui_inbound_id: parseInt(provInboundID, 10) || 0,
+                              }),
+                            });
+                            setMsg("اکانت کاربر روی پنل سنایی 3X-UI ساخته/بروزرسانی شد.");
+                            inspectUser(userInfo.user.username);
+                            onRefresh();
+                          } catch (e: unknown) {
+                            setErr(e instanceof Error ? e.message : "خطا در اتصال به 3X-UI");
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                      >
+                        ساخت / بروزرسانی روی 3X-UI
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* User's Recent Connection Logs */}
@@ -567,7 +698,12 @@ export function UsersSection({
               <input placeholder="Static IP (اختیاری)" value={singleForm.static_ip} onChange={(e) => setSingleForm({ ...singleForm, static_ip: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm font-mono" />
               <input placeholder="قفل MAC / Caller-ID (اختیاری)" value={singleForm.mac_binding} onChange={(e) => setSingleForm({ ...singleForm, mac_binding: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm font-mono" />
               <input placeholder="توضیحات (Comment)" value={singleForm.comment} onChange={(e) => setSingleForm({ ...singleForm, comment: e.target.value })} className="md:col-span-2 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm" />
-              <div className="md:col-span-3 flex justify-end">
+              <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                {resellerDiscount >= 0 && singleForm.group_id && groupMap.get(singleForm.group_id)?.price ? (
+                  <div className="text-xs font-mono text-emerald-300">
+                    هزینه قابل کسر از اعتبار شما: {Math.round((groupMap.get(singleForm.group_id)?.price || 0) * (1 - resellerDiscount / 100)).toLocaleString()} تومان
+                  </div>
+                ) : <div />}
                 <button type="submit" className="px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm">
                   ثبت کاربر در دیتابیس
                 </button>
