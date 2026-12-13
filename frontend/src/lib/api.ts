@@ -1,11 +1,18 @@
 export function getApiBase(): string {
-  if (process.env.NEXT_PUBLIC_API_URL) {
-    return process.env.NEXT_PUBLIC_API_URL;
-  }
+  const configured = (process.env.NEXT_PUBLIC_API_URL || "").trim();
   if (typeof window !== "undefined") {
+    const isRemoteBrowser =
+      window.location.hostname !== "localhost" &&
+      window.location.hostname !== "127.0.0.1";
+    if (
+      configured &&
+      !(isRemoteBrowser && (configured.includes("localhost") || configured.includes("127.0.0.1")))
+    ) {
+      return configured.replace(/\/$/, "");
+    }
     return `${window.location.protocol}//${window.location.hostname}:8080`;
   }
-  return "http://localhost:8080";
+  return (configured || "http://localhost:8080").replace(/\/$/, "");
 }
 
 export const API_BASE = getApiBase();

@@ -7,3 +7,6 @@ frontend/out/
 # Environment
 .env
 .env.local
+
+# Standalone Telegram Bot repo (pushed separately to IBSX_BOT.git)
+ibsx-bot/
