@@ -5,6 +5,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Edit3,
   Zap,
   UserX,
   Lock,
@@ -100,6 +101,111 @@ export function UsersSection({
   const [provInboundID, setProvInboundID] = useState("");
   const [copiedText, setCopiedText] = useState("");
 
+  // User Edit & Bulk Delete state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [editingUser, setEditingUser] = useState(false);
+  const [editForm, setEditForm] = useState({
+    password_plain: "",
+    full_name: "",
+    phone: "",
+    group_id: "",
+    status: "active",
+    traffic_mode: "inherit",
+    monthly_gb: "0",
+    total_gb: "0",
+    simultaneous_use: "",
+    static_ip: "",
+    mac_binding: "",
+    comment: "",
+  });
+
+  function populateEditForm(u: User) {
+    setEditForm({
+      password_plain: u.password_plain || "",
+      full_name: u.full_name || "",
+      phone: u.phone || "",
+      group_id: u.group_id || "",
+      status: u.status || "active",
+      traffic_mode: u.traffic_mode || "inherit",
+      monthly_gb: String(Math.round(((u.monthly_traffic_limit_bytes || 0) / 1024 ** 3) * 100) / 100),
+      total_gb: String(Math.round(((u.traffic_limit_bytes || 0) / 1024 ** 3) * 100) / 100),
+      simultaneous_use: u.simultaneous_use ? String(u.simultaneous_use) : "",
+      static_ip: u.static_ip || "",
+      mac_binding: u.mac_binding || "",
+      comment: u.comment || "",
+    });
+    setEditingUser(true);
+  }
+
+  async function handleSaveEditUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (!userInfo) return;
+    setErr("");
+    setMsg("");
+    try {
+      const sim = parseInt(editForm.simultaneous_use, 10) || 0;
+      await apiFetch(`/api/v1/users/${userInfo.user.id}`, token, {
+        method: "PUT",
+        body: JSON.stringify({
+          password_plain: editForm.password_plain,
+          full_name: editForm.full_name,
+          phone: editForm.phone,
+          group_id: editForm.group_id || null,
+          status: editForm.status,
+          traffic_mode: editForm.traffic_mode,
+          monthly_traffic_limit_bytes: Math.round((parseFloat(editForm.monthly_gb) || 0) * 1024 ** 3),
+          traffic_limit_bytes: Math.round((parseFloat(editForm.total_gb) || 0) * 1024 ** 3),
+          simultaneous_use: sim > 0 ? sim : null,
+          static_ip: editForm.static_ip,
+          mac_binding: editForm.mac_binding,
+          comment: editForm.comment,
+        }),
+      });
+      setEditingUser(false);
+      setMsg(`تغییرات کاربر «${userInfo.user.username}» با موفقیت ذخیره شد.`);
+      await inspectUser(userInfo.user.username);
+      onRefresh();
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "خطا در ویرایش کاربر");
+    }
+  }
+
+  async function handleDeleteOneUser(id: string, username: string) {
+    if (!confirm(`آیا از حذف کامل کاربر «${username}» مطمئن هستید؟\n(نشست آنلاین قطع و در صورت اتصال به 3X-UI از پنل نیز حذف می‌شود)`)) return;
+    setErr("");
+    setMsg("");
+    try {
+      await apiFetch(`/api/v1/users/${id}`, token, { method: "DELETE" });
+      setMsg(`کاربر «${username}» با موفقیت حذف شد.`);
+      setSelectedIds((prev) => prev.filter((x) => x !== id));
+      if (userInfo?.user.id === id) {
+        setUserInfo(null);
+        setEditingUser(false);
+      }
+      onRefresh();
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "خطا در حذف کاربر");
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (selectedIds.length === 0) return;
+    if (!confirm(`آیا از حذف کامل ${selectedIds.length} کاربر انتخاب‌شده مطمئن هستید؟`)) return;
+    setErr("");
+    setMsg("");
+    try {
+      const res = await apiFetch<{ deleted: number }>("/api/v1/users/bulk-delete", token, {
+        method: "POST",
+        body: JSON.stringify({ ids: selectedIds }),
+      });
+      setMsg(`${res.deleted} کاربر با موفقیت حذف شدند.`);
+      setSelectedIds([]);
+      onRefresh();
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "خطا در حذف دسته‌جمعی کاربران");
+    }
+  }
+
   async function loadPanelInbounds(panelID: string) {
     setProvPanelID(panelID);
     setProvInboundID("");
@@ -122,7 +228,7 @@ export function UsersSection({
 
   const groupMap = new Map(groups.map((g) => [g.id, g]));
 
-  async function inspectUser(username: string) {
+  async function inspectUser(username: string, openEdit = false) {
     if (!username.trim()) return;
     setErr("");
     try {
@@ -132,6 +238,11 @@ export function UsersSection({
       );
       setUserInfo(data);
       setLookupInput(data.user.username);
+      if (openEdit) {
+        populateEditForm(data.user);
+      } else {
+        setEditingUser(false);
+      }
       onSubTab("info");
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : "کاربر یافت نشد");
@@ -301,6 +412,12 @@ export function UsersSection({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
+                      onClick={() => (editingUser ? setEditingUser(false) : populateEditForm(userInfo.user))}
+                      className="px-3 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" /> {editingUser ? "بستن ویرایش" : "ویرایش کاربر"}
+                    </button>
+                    <button
                       onClick={async () => {
                         const months = prompt("تمدید چند ماه؟ (مثلاً 1 یا 3 یا 6 یا 12):", "1");
                         if (!months) return;
@@ -346,12 +463,93 @@ export function UsersSection({
                         await apiFetch(`/api/v1/users/${userInfo.user.id}/kick`, token, { method: "POST" });
                         inspectUser(userInfo.user.username);
                       }}
-                      className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold flex items-center gap-1"
+                      className="px-3 py-2 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 text-xs font-semibold flex items-center gap-1"
                     >
                       <UserX className="w-3.5 h-3.5" /> قطع نشست
                     </button>
+                    <button
+                      onClick={() => handleDeleteOneUser(userInfo.user.id, userInfo.user.username)}
+                      className="px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 border border-rose-500/40 text-xs font-bold flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> حذف کاربر
+                    </button>
                   </div>
                 </div>
+
+                {editingUser && (
+                  <form onSubmit={handleSaveEditUser} className="p-4 rounded-xl bg-slate-950/90 border border-violet-500/40 grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <div className="md:col-span-4 text-xs font-bold text-violet-300">
+                      ✏️ ویرایش مشخصات و سرویس کاربر «{userInfo.user.username}»
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">رمز عبور</label>
+                      <input value={editForm.password_plain} onChange={(e) => setEditForm({ ...editForm, password_plain: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-mono" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">گروه (1/3/6/12 ماهه)</label>
+                      <select value={editForm.group_id} onChange={(e) => setEditForm({ ...editForm, group_id: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs">
+                        <option value="">بدون گروه</option>
+                        {groups.map((g) => (
+                          <option key={g.id} value={g.id}>{g.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">وضعیت اکانت</label>
+                      <select value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs">
+                        <option value="active">فعال (Active)</option>
+                        <option value="disabled">غیرفعال (Disabled)</option>
+                        <option value="locked">قفل‌شده (Locked)</option>
+                        <option value="expired">منقضی (Expired)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">حالت ترافیک</label>
+                      <select value={editForm.traffic_mode} onChange={(e) => setEditForm({ ...editForm, traffic_mode: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs">
+                        <option value="inherit">ارث‌بری از گروه</option>
+                        <option value="unlimited">نامحدود</option>
+                        <option value="monthly">ترافیک ماهانه</option>
+                        <option value="total">ترافیک کل</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">سقف ماهانه GB (0=گروه)</label>
+                      <input type="number" step="0.5" value={editForm.monthly_gb} onChange={(e) => setEditForm({ ...editForm, monthly_gb: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-mono" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">سقف کل GB (0=گروه)</label>
+                      <input type="number" step="0.5" value={editForm.total_gb} onChange={(e) => setEditForm({ ...editForm, total_gb: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-mono" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">کاربر همزمان (خالی=گروه)</label>
+                      <input type="number" min={0} value={editForm.simultaneous_use} onChange={(e) => setEditForm({ ...editForm, simultaneous_use: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-mono" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">Static IP</label>
+                      <input value={editForm.static_ip} onChange={(e) => setEditForm({ ...editForm, static_ip: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">نام و نام خانوادگی</label>
+                      <input value={editForm.full_name} onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">موبایل</label>
+                      <input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-mono" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">قفل MAC / Caller-ID</label>
+                      <input value={editForm.mac_binding} onChange={(e) => setEditForm({ ...editForm, mac_binding: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-mono" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400">توضیحات</label>
+                      <input value={editForm.comment} onChange={(e) => setEditForm({ ...editForm, comment: e.target.value })} className="w-full mt-1 rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs" />
+                    </div>
+                    <div className="md:col-span-4 flex justify-end gap-2 pt-1">
+                      <button type="button" onClick={() => setEditingUser(false)} className="px-4 py-1.5 rounded-lg bg-slate-800 text-xs">انصراف</button>
+                      <button type="submit" className="px-5 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 text-white font-bold text-xs">ذخیره تغییرات کاربر</button>
+                    </div>
+                  </form>
+                )}
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                   <InfoBox label="حالت ترافیک" value={formatTrafficMode(userInfo.user.traffic_mode === "inherit" && userInfo.group ? userInfo.group.traffic_mode : userInfo.user.traffic_mode)} />
@@ -559,10 +757,46 @@ export function UsersSection({
             </select>
           </div>
 
+          {selectedIds.length > 0 && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-rose-200 font-semibold">
+                {selectedIds.length} کاربر انتخاب شده است
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setSelectedIds([])}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs"
+                >
+                  لغو انتخاب
+                </button>
+                <button
+                  onClick={handleBulkDelete}
+                  className="px-4 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-bold text-xs flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  حذف انتخاب‌شده‌ها ({selectedIds.length})
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="rounded-2xl bg-slate-900/75 border border-slate-800 overflow-x-auto">
             <table className="w-full text-xs text-right">
               <thead className="bg-slate-950/60 text-slate-400 border-b border-slate-800">
                 <tr>
+                  <th className="px-3 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      checked={filtered.length > 0 && filtered.every((u) => selectedIds.includes(u.id))}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedIds(filtered.map((u) => u.id));
+                        } else {
+                          setSelectedIds([]);
+                        }
+                      }}
+                    />
+                  </th>
                   <th className="px-4 py-3">نام کاربری</th>
                   <th className="px-4 py-3">گروه (مدت / نوع)</th>
                   <th className="px-4 py-3">وضعیت</th>
@@ -578,8 +812,22 @@ export function UsersSection({
                   const effMode = u.traffic_mode === "inherit" && grp ? grp.traffic_mode : u.traffic_mode;
                   const mLimit = u.monthly_traffic_limit_bytes || grp?.monthly_traffic_bytes || 0;
                   const tLimit = u.traffic_limit_bytes || grp?.total_traffic_bytes || 0;
+                  const isSel = selectedIds.includes(u.id);
                   return (
-                    <tr key={u.id} className="hover:bg-slate-800/30">
+                    <tr key={u.id} className={`hover:bg-slate-800/30 ${isSel ? "bg-rose-500/5" : ""}`}>
+                      <td className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={isSel}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIds((prev) => [...prev, u.id]);
+                            } else {
+                              setSelectedIds((prev) => prev.filter((x) => x !== u.id));
+                            }
+                          }}
+                        />
+                      </td>
                       <td className="px-4 py-3">
                         <button
                           onClick={() => inspectUser(u.username)}
@@ -628,14 +876,16 @@ export function UsersSection({
                             جزئیات
                           </button>
                           <button
-                            onClick={async () => {
-                              if (!confirm(`کاربر ${u.username} حذف شود؟`)) return;
-                              await apiFetch(`/api/v1/users/${u.id}`, token, { method: "DELETE" });
-                              onRefresh();
-                            }}
-                            className="p-1.5 rounded-lg bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                            onClick={() => inspectUser(u.username, true)}
+                            className="px-2.5 py-1 rounded-lg bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 flex items-center gap-1"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Edit3 className="w-3 h-3" /> ویرایش
+                          </button>
+                          <button
+                            onClick={() => handleDeleteOneUser(u.id, u.username)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3 h-3" /> حذف
                           </button>
                         </div>
                       </td>
@@ -643,7 +893,7 @@ export function UsersSection({
                   );
                 })}
                 {filtered.length === 0 && (
-                  <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">کاربری یافت نشد.</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-10 text-center text-slate-500">کاربری یافت نشد.</td></tr>
                 )}
               </tbody>
             </table>
@@ -778,9 +1028,22 @@ export function UsersSection({
             {selectedSave?.details && (
               <div className="max-h-72 overflow-y-auto font-mono text-xs divide-y divide-slate-800/60">
                 {selectedSave.details.map((d) => (
-                  <div key={d.id} className="py-1.5 flex justify-between px-2">
-                    <span className="text-cyan-300">{d.username}</span>
-                    <span className="text-amber-300">{d.password_plain}</span>
+                  <div key={d.id} className="py-1.5 flex items-center justify-between gap-2 px-2">
+                    <button onClick={() => inspectUser(d.username)} className="text-cyan-300 hover:underline">
+                      {d.username}
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <span className="text-amber-300">{d.password_plain}</span>
+                      {d.user_id && (
+                        <button
+                          onClick={() => handleDeleteOneUser(d.user_id!, d.username)}
+                          title="حذف کاربر"
+                          className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

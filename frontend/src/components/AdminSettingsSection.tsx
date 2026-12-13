@@ -6,6 +6,7 @@ import {
   Upload,
   Plus,
   Trash2,
+  Edit3,
   Wallet,
   Network,
   Sparkles,
@@ -41,6 +42,9 @@ export function AdminsSection({
   onRefresh: () => void;
 }) {
   const [showAdd, setShowAdd] = useState(false);
+  const [editID, setEditID] = useState<string | null>(null);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
   const [form, setForm] = useState({
     username: "",
     password: "",
@@ -51,27 +55,72 @@ export function AdminsSection({
     discount_percent: "20",
     max_users: "0",
     comment: "",
+    is_active: true,
   });
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    await apiFetch("/api/v1/admins", token, {
-      method: "POST",
-      body: JSON.stringify({
-        username: form.username,
-        password: form.password,
-        full_name: form.full_name,
-        role: form.role,
-        deposit_balance: parseFloat(form.deposit_balance) || 0,
-        deposit_limit: parseFloat(form.deposit_limit) || 0,
-        discount_percent: parseFloat(form.discount_percent) || 0,
-        max_users: parseInt(form.max_users, 10) || 0,
-        comment: form.comment,
-      }),
+  function startEdit(a: AdminUser) {
+    setEditID(a.id);
+    setErr("");
+    setMsg("");
+    setForm({
+      username: a.username,
+      password: "",
+      full_name: a.full_name || "",
+      role: a.role || "reseller",
+      deposit_balance: String(a.deposit_balance ?? 0),
+      deposit_limit: String(a.deposit_limit ?? 0),
+      discount_percent: String(a.discount_percent ?? 0),
+      max_users: String(a.max_users ?? 0),
+      comment: a.comment || "",
+      is_active: a.is_active ?? true,
     });
-    setShowAdd(false);
-    setForm({ username: "", password: "", full_name: "", role: "reseller", deposit_balance: "1000000", deposit_limit: "0", discount_percent: "20", max_users: "0", comment: "" });
-    onRefresh();
+    setShowAdd(true);
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setErr("");
+    setMsg("");
+    try {
+      if (editID) {
+        await apiFetch(`/api/v1/admins/${editID}`, token, {
+          method: "PUT",
+          body: JSON.stringify({
+            password: form.password || undefined,
+            full_name: form.full_name,
+            role: form.role,
+            deposit_limit: parseFloat(form.deposit_limit) || 0,
+            discount_percent: parseFloat(form.discount_percent) || 0,
+            max_users: parseInt(form.max_users, 10) || 0,
+            comment: form.comment,
+            is_active: form.is_active,
+          }),
+        });
+        setMsg(`تنظیمات نماینده/ادمین «${form.username}» با موفقیت ذخیره شد.`);
+      } else {
+        await apiFetch("/api/v1/admins", token, {
+          method: "POST",
+          body: JSON.stringify({
+            username: form.username,
+            password: form.password,
+            full_name: form.full_name,
+            role: form.role,
+            deposit_balance: parseFloat(form.deposit_balance) || 0,
+            deposit_limit: parseFloat(form.deposit_limit) || 0,
+            discount_percent: parseFloat(form.discount_percent) || 0,
+            max_users: parseInt(form.max_users, 10) || 0,
+            comment: form.comment,
+          }),
+        });
+        setMsg(`نماینده/ادمین «${form.username}» با موفقیت ایجاد شد.`);
+      }
+      setShowAdd(false);
+      setEditID(null);
+      setForm({ username: "", password: "", full_name: "", role: "reseller", deposit_balance: "1000000", deposit_limit: "0", discount_percent: "20", max_users: "0", comment: "", is_active: true });
+      onRefresh();
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "خطا در ذخیره");
+    }
   }
 
   async function changeDeposit(a: AdminUser) {
@@ -93,17 +142,33 @@ export function AdminsSection({
           <p className="text-xs text-slate-400">نمایندگان با یوزرنیم و رمز خود وارد همین آدرس پنل می‌شوند و پنل اختصاصی نمایندگی با کیف پول اعتبار و کاربران خودشان را می‌بینند.</p>
         </div>
         <button
-          onClick={() => setShowAdd(!showAdd)}
+          onClick={() => {
+            setEditID(null);
+            setForm({ username: "", password: "", full_name: "", role: "reseller", deposit_balance: "1000000", deposit_limit: "0", discount_percent: "20", max_users: "0", comment: "", is_active: true });
+            setShowAdd(!showAdd);
+          }}
           className="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm flex items-center gap-1.5"
         >
           <Plus className="w-4 h-4" /> افزودن نماینده / ادمین
         </button>
       </div>
 
+      {msg && <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">{msg}</div>}
+      {err && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">{err}</div>}
+
       {showAdd && (
-        <form onSubmit={handleCreate} className="p-5 rounded-2xl bg-slate-900/80 border border-cyan-500/30 grid grid-cols-1 md:grid-cols-4 gap-3">
-          <input required placeholder="نام کاربری نماینده" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
-          <input required type="password" placeholder="رمز عبور" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
+        <form onSubmit={handleSave} className="p-5 rounded-2xl bg-slate-900/80 border border-cyan-500/30 grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div className="md:col-span-4 flex items-center justify-between border-b border-slate-800 pb-2">
+            <span className="text-sm font-bold text-cyan-300">{editID ? `✏️ ویرایش نماینده/ادمین (${form.username})` : "➕ افزودن نماینده / ادمین جدید"}</span>
+            {editID && (
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
+                فعال (Active)
+              </label>
+            )}
+          </div>
+          <input required disabled={!!editID} placeholder="نام کاربری نماینده" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono disabled:opacity-60" />
+          <input required={!editID} type="password" placeholder={editID ? "رمز جدید (خالی = بدون تغییر)" : "رمز عبور"} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
           <input placeholder="نام کامل نماینده" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm">
             <option value="reseller">نماینده (Reseller - پنل نمایندگی)</option>
@@ -111,10 +176,12 @@ export function AdminsSection({
             <option value="operator">اپراتور پشتیبانی (Operator)</option>
             <option value="superadmin">سوپر ادمین (Superadmin)</option>
           </select>
-          <div>
-            <label className="text-[11px] text-emerald-400">اعتبار اولیه (تومان)</label>
-            <input type="number" value={form.deposit_balance} onChange={(e) => setForm({ ...form, deposit_balance: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-emerald-500/40 px-3 py-2 text-sm font-mono" />
-          </div>
+          {!editID && (
+            <div>
+              <label className="text-[11px] text-emerald-400">اعتبار اولیه (تومان)</label>
+              <input type="number" value={form.deposit_balance} onChange={(e) => setForm({ ...form, deposit_balance: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-emerald-500/40 px-3 py-2 text-sm font-mono" />
+            </div>
+          )}
           <div>
             <label className="text-[11px] text-slate-400">سقف بدهی مجاز (Deposit Limit)</label>
             <input type="number" value={form.deposit_limit} onChange={(e) => setForm({ ...form, deposit_limit: e.target.value })} className="w-full mt-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
@@ -129,8 +196,8 @@ export function AdminsSection({
           </div>
           <input placeholder="توضیحات" value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="md:col-span-3 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 rounded-xl bg-slate-800 text-sm">انصراف</button>
-            <button type="submit" className="px-5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm">ثبت نماینده</button>
+            <button type="button" onClick={() => { setShowAdd(false); setEditID(null); }} className="px-4 py-2 rounded-xl bg-slate-800 text-sm">انصراف</button>
+            <button type="submit" className="px-5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm">{editID ? "ذخیره تغییرات" : "ثبت نماینده"}</button>
           </div>
         </form>
       )}
@@ -159,6 +226,9 @@ export function AdminsSection({
                 <td className="px-4 py-3 text-slate-400">{a.comment || "—"}</td>
                 <td className="px-4 py-3">
                   <div className="flex justify-end gap-1.5">
+                    <button onClick={() => startEdit(a)} className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 flex items-center gap-1">
+                      <Edit3 className="w-3.5 h-3.5" /> ویرایش
+                    </button>
                     <button onClick={() => changeDeposit(a)} className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 flex items-center gap-1">
                       <Wallet className="w-3.5 h-3.5" /> شارژ / کسر اعتبار
                     </button>

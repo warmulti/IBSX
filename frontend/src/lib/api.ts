@@ -120,6 +120,7 @@ export interface User {
 
 export interface AddUserSaveDetail {
   id: string;
+  user_id?: string;
   username: string;
   password_plain: string;
 }

@@ -117,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/users", authed(s.handleListUsers))
 	mux.HandleFunc("POST /api/v1/users", authed(s.handleCreateUser))
 	mux.HandleFunc("POST /api/v1/users/batch", authed(s.handleBatchCreateUsers))
+	mux.HandleFunc("POST /api/v1/users/bulk-delete", authed(s.handleBulkDeleteUsers))
 	mux.HandleFunc("POST /api/v1/users/preview-pattern", authed(s.handlePreviewAccountPattern))
 	mux.HandleFunc("GET /api/v1/users/lookup/{username}", authed(s.handleUserInfoByUsername))
 	mux.HandleFunc("GET /api/v1/users/{id}", authed(s.handleGetUser))
@@ -471,13 +472,18 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
 		return
 	}
-	var u models.User
+	// Start from existing record so omitted fields (3X-UI bindings, usage counters, timestamps) are preserved.
+	u := *existing
 	if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 	u.ID = existing.ID
+	u.Username = existing.Username
 	u.OwnerAdminID = existing.OwnerAdminID
+	if u.PasswordPlain == "" {
+		u.PasswordPlain = existing.PasswordPlain
+	}
 	if err := s.Store.UpdateUser(r.Context(), &u); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -500,6 +506,14 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "دسترسی غیرمجاز")
 		return
 	}
+	// Kick any active sessions before deleting the subscriber
+	if s.Engine != nil {
+		if sessions, sErr := s.Store.ListUserActiveSessions(r.Context(), u.Username); sErr == nil {
+			for _, sess := range sessions {
+				_ = s.Engine.KickSession(r.Context(), sess, "user_deleted")
+			}
+		}
+	}
 	if s.XUI != nil {
 		_ = s.XUI.DeleteUserFromPanel(r.Context(), u)
 	}
@@ -509,6 +523,38 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "delete_user", "user", u.Username, nil)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleBulkDeleteUsers(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.IDs) == 0 {
+		writeErr(w, http.StatusBadRequest, "ids list is required")
+		return
+	}
+	deleted := 0
+	for _, id := range body.IDs {
+		u, err := s.Store.GetUser(r.Context(), id)
+		if err != nil || !canAccessUser(r, u) {
+			continue
+		}
+		if s.Engine != nil {
+			if sessions, sErr := s.Store.ListUserActiveSessions(r.Context(), u.Username); sErr == nil {
+				for _, sess := range sessions {
+					_ = s.Engine.KickSession(r.Context(), sess, "user_deleted")
+				}
+			}
+		}
+		if s.XUI != nil {
+			_ = s.XUI.DeleteUserFromPanel(r.Context(), u)
+		}
+		if err := s.Store.DeleteUser(r.Context(), id); err == nil {
+			deleted++
+			s.audit(r, "delete_user", "user", u.Username, map[string]string{"bulk": "true"})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"deleted": deleted})
 }
 
 func (s *Server) handleLockUser(w http.ResponseWriter, r *http.Request) {
@@ -826,12 +872,19 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request) {
-	var a models.Admin
+	existing, err := s.Store.GetAdmin(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "admin not found")
+		return
+	}
+	a := *existing
+	a.PasswordPlain = ""
 	if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	a.ID = r.PathValue("id")
+	a.ID = existing.ID
+	a.Username = existing.Username
 	if a.PasswordPlain != "" {
 		hash, _ := bcrypt.GenerateFromPassword([]byte(a.PasswordPlain), bcrypt.DefaultCost)
 		a.PasswordHash = string(hash)
@@ -841,7 +894,7 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, "update_admin", "admin", a.ID, nil)
+	s.audit(r, "update_admin", "admin", a.Username, nil)
 	writeJSON(w, http.StatusOK, a)
 }
 
@@ -1007,16 +1060,27 @@ func (s *Server) handleCreateRAS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateRAS(w http.ResponseWriter, r *http.Request) {
-	var d models.RASDevice
+	existing, err := s.Store.GetRAS(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "RAS not found")
+		return
+	}
+	d := *existing
+	d.RadiusSecret = ""
+	d.APIPassword = ""
 	if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	d.ID = r.PathValue("id")
+	d.ID = existing.ID
+	if d.CoAPort <= 0 {
+		d.CoAPort = 3799
+	}
 	if err := s.Store.UpdateRAS(r.Context(), &d); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, "update_ras", "ras", d.Name, map[string]string{"ip": d.IPAddress, "vendor": d.Vendor})
 	writeJSON(w, http.StatusOK, d)
 }
 

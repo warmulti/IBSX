@@ -184,12 +184,21 @@ func (s *Server) handleCreateXUIPanel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateXUIPanel(w http.ResponseWriter, r *http.Request) {
-	var p models.XUIPanel
+	existing, err := s.Store.GetXUIPanel(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "3X-UI panel not found")
+		return
+	}
+	p := *existing
+	p.Password = ""
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	p.ID = r.PathValue("id")
+	p.ID = existing.ID
+	if p.SyncIntervalSec <= 0 {
+		p.SyncIntervalSec = 60
+	}
 	if err := s.Store.UpdateXUIPanel(r.Context(), &p); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
