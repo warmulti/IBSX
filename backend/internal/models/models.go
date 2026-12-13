@@ -19,6 +19,7 @@ type Admin struct {
 	DiscountPercent float64   `json:"discount_percent"`
 	MaxUsers        int       `json:"max_users"` // 0 = unlimited
 	AllowedGroupIDs []string  `json:"allowed_group_ids"`
+	TelegramChatID  *int64    `json:"telegram_chat_id,omitempty"`
 	Permissions     []string  `json:"permissions"`
 	Comment         string    `json:"comment"`
 	IsActive        bool      `json:"is_active"`
@@ -43,6 +44,26 @@ type XUIPanel struct {
 	Description     string     `json:"description"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+// BotSettings stores persistent configuration for the built-in Telegram Bot.
+type BotSettings struct {
+	Enabled         bool      `json:"enabled"`
+	BotToken        string    `json:"bot_token"`
+	APIBaseURL      string    `json:"api_base_url"`
+	ProxyURL        string    `json:"proxy_url"`
+	AdminChatIDs    []int64   `json:"admin_chat_ids"`
+	WelcomeMessage  string    `json:"welcome_message"`
+	SupportContact  string    `json:"support_contact"`
+	PaymentCardInfo string    `json:"payment_card_info"`
+	UsernamePrefix  string    `json:"username_prefix"`
+	UsernameMode    string    `json:"username_mode"`
+	UsernameLength  int       `json:"username_length"`
+	PasswordMode    string    `json:"password_mode"`
+	PasswordLength  int       `json:"password_length"`
+	BotUsername     string    `json:"bot_username"`
+	LastStatus      string    `json:"last_status"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // VSADictionaryEntry defines a custom or built-in RADIUS Vendor-Specific Attribute.
@@ -245,6 +266,7 @@ type User struct {
 	XUIShareLink             string            `json:"xui_share_link,omitempty"`
 	XUISubURL                string            `json:"xui_sub_url,omitempty"`
 	XUILastSyncedBytes       int64             `json:"xui_last_synced_bytes"`
+	TelegramChatID           *int64            `json:"telegram_chat_id,omitempty"`
 	CustomAttributes         map[string]string `json:"custom_attributes"`
 	Comment                  string            `json:"comment"`
 	CreatedAt                time.Time         `json:"created_at"`

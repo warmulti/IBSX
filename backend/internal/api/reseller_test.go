@@ -27,7 +27,7 @@ func TestResellerCreditDeductionAndTenantIsolation(t *testing.T) {
 	rasMgr := ras.NewManager(radius.NewCoAClient(time.Second), reg)
 	eng := billing.NewEngine(repo, rasMgr, reg)
 	xuiMgr := xui.NewManager(repo)
-	srv := api.NewServer(repo, eng, rasMgr, reg, xuiMgr, "test-secret-key", []string{"*"})
+	srv := api.NewServer(repo, eng, rasMgr, reg, xuiMgr, nil, "test-secret-key", []string{"*"})
 	handler := srv.Handler()
 
 	// Create reseller with 100,000 balance, 0 negative limit, 20% discount

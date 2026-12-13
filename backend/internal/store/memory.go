@@ -18,6 +18,7 @@ type MemoryStore struct {
 	admins    map[string]*models.Admin
 	ras       map[string]*models.RASDevice
 	xuiPanels map[string]*models.XUIPanel
+	botCfg    *models.BotSettings
 	vsas      map[string]*models.VSADictionaryEntry
 	pools     map[string]*models.IPPool
 	plans     map[string]*models.ChargePlan
@@ -37,7 +38,17 @@ func NewMemoryStore(defaultAdminUser, defaultAdminPass string) *MemoryStore {
 		admins:    make(map[string]*models.Admin),
 		ras:       make(map[string]*models.RASDevice),
 		xuiPanels: make(map[string]*models.XUIPanel),
-		vsas:      make(map[string]*models.VSADictionaryEntry),
+		botCfg: &models.BotSettings{
+			APIBaseURL:     "https://api.telegram.org",
+			WelcomeMessage: "به ربات مدیریت و فروش سرویس IBS-Next خوش آمدید.",
+			UsernamePrefix: "vpn",
+			UsernameMode:   "random_digits",
+			UsernameLength: 6,
+			PasswordMode:   "random_digits",
+			PasswordLength: 6,
+			LastStatus:     "stopped",
+		},
+		vsas: make(map[string]*models.VSADictionaryEntry),
 		pools:    make(map[string]*models.IPPool),
 		plans:    make(map[string]*models.ChargePlan),
 		groups:   make(map[string]*models.UserGroup),
@@ -207,6 +218,18 @@ func (s *MemoryStore) GetAdminByUsername(_ context.Context, username string) (*m
 	defer s.mu.RUnlock()
 	for _, a := range s.admins {
 		if strings.EqualFold(a.Username, username) {
+			cp := *a
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (s *MemoryStore) GetAdminByTelegramID(_ context.Context, chatID int64) (*models.Admin, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, a := range s.admins {
+		if a.TelegramChatID != nil && *a.TelegramChatID == chatID {
 			cp := *a
 			return &cp, nil
 		}
@@ -475,6 +498,26 @@ func (s *MemoryStore) UpdateXUIPanelStatus(_ context.Context, id string, syncedA
 		p.LastSyncAt = &syncedAt
 		p.LastStatus = status
 	}
+	return nil
+}
+
+// --- Telegram Bot Settings ---
+func (s *MemoryStore) GetBotSettings(_ context.Context) (*models.BotSettings, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cp := *s.botCfg
+	return &cp, nil
+}
+
+func (s *MemoryStore) SaveBotSettings(_ context.Context, cfg *models.BotSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg.UpdatedAt = time.Now()
+	if cfg.BotToken == "" && s.botCfg != nil {
+		cfg.BotToken = s.botCfg.BotToken
+	}
+	cp := *cfg
+	s.botCfg = &cp
 	return nil
 }
 

@@ -18,6 +18,7 @@ type Repository interface {
 	// Admins & Resellers
 	GetAdmin(ctx context.Context, id string) (*models.Admin, error)
 	GetAdminByUsername(ctx context.Context, username string) (*models.Admin, error)
+	GetAdminByTelegramID(ctx context.Context, chatID int64) (*models.Admin, error)
 	ListAdmins(ctx context.Context) ([]*models.Admin, error)
 	CreateAdmin(ctx context.Context, a *models.Admin) error
 	UpdateAdmin(ctx context.Context, a *models.Admin) error
@@ -44,6 +45,10 @@ type Repository interface {
 	UpdateXUIPanel(ctx context.Context, p *models.XUIPanel) error
 	DeleteXUIPanel(ctx context.Context, id string) error
 	UpdateXUIPanelStatus(ctx context.Context, id string, syncedAt time.Time, status string) error
+
+	// Telegram Bot Settings
+	GetBotSettings(ctx context.Context) (*models.BotSettings, error)
+	SaveBotSettings(ctx context.Context, s *models.BotSettings) error
 
 	// IP Pools
 	ListIPPools(ctx context.Context) ([]*models.IPPool, error)

@@ -16,6 +16,7 @@ import (
 	"github.com/ibs-next/backend/internal/radius/dict"
 	"github.com/ibs-next/backend/internal/ras"
 	"github.com/ibs-next/backend/internal/store"
+	"github.com/ibs-next/backend/internal/tgbot"
 	"github.com/ibs-next/backend/internal/xui"
 )
 
@@ -84,8 +85,12 @@ func main() {
 	xuiMgr := xui.NewManager(repo)
 	xuiMgr.StartSyncLoop(ctx, 60*time.Second)
 
+	// 5.6 Initialize Native Telegram Bot Manager (auto-starts if enabled in PostgreSQL)
+	botMgr := tgbot.NewManager(repo, engine, xuiMgr)
+	botMgr.Start(ctx)
+
 	// 6. Start REST API + SSE Server
-	apiServer := api.NewServer(repo, engine, rasMgr, dictReg, xuiMgr, cfg.JWTSecret, cfg.CORSOrigins)
+	apiServer := api.NewServer(repo, engine, rasMgr, dictReg, xuiMgr, botMgr, cfg.JWTSecret, cfg.CORSOrigins)
 	httpSrv := &http.Server{
 		Addr:              cfg.APIListenAddr,
 		Handler:           apiServer.Handler(),

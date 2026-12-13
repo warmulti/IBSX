@@ -15,6 +15,7 @@ import {
   Gauge,
   Eraser,
   Server,
+  Bot,
 } from "lucide-react";
 import {
   AdminUser,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/api";
 import { RASTab } from "@/components/RASTab";
 import { XUIPanelsTab } from "@/components/XUIPanelsTab";
+import { TelegramBotTab } from "@/components/TelegramBotTab";
 
 export function AdminsSection({
   token,
@@ -183,7 +185,7 @@ export function AdminsSection({
   );
 }
 
-export type SettingSubTab = "xui" | "restore" | "ras" | "ippool" | "charge" | "clean";
+export type SettingSubTab = "bot" | "xui" | "restore" | "ras" | "ippool" | "charge" | "clean";
 
 interface SettingProps {
   token: string;
@@ -257,6 +259,7 @@ export function SettingsSection({
       <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
         {(
           [
+            ["bot", "🤖 ربات تلگرام", <Bot key="b" className="w-4 h-4" />],
             ["xui", `پنل سنایی 3X-UI (${xuiPanels.length})`, <Server key="x" className="w-4 h-4" />],
             ["restore", "Restore دیتابیس قدیمی IBSng", <Database key="r" className="w-4 h-4" />],
             ["ras", `RAS & VSA (${rasList.length})`, <Router key="ras" className="w-4 h-4" />],
@@ -279,6 +282,9 @@ export function SettingsSection({
           </button>
         ))}
       </div>
+
+      {/* NATIVE TELEGRAM BOT */}
+      {subTab === "bot" && <TelegramBotTab token={token} />}
 
       {/* 0. SANAEI 3X-UI PANELS */}
       {subTab === "xui" && (

@@ -305,13 +305,13 @@ export default function HomePage() {
                 ]}
               />
               <HomeCard
-                title="Setting, 3X-UI & IBSng Restore"
+                title="Setting, Bot, 3X-UI & Restore"
                 icon={<Database className="w-4 h-4 text-emerald-400" />}
                 links={[
+                  ["🤖 تنظیمات و راه‌اندازی ربات تلگرام", () => jump("setting", "bot")],
                   ["★ اتصال به پنل سنایی 3X-UI (VLESS/VMess/Trojan)", () => jump("setting", "xui")],
                   ["★ Restore دیتابیس قدیمی IBSng (.sql/.dump)", () => jump("setting", "restore")],
-                  ["RAS & VSA Dictionaries (میکروتیک و همه RASها)", () => jump("setting", "ras")],
-                  ["IP Pool & Clean Reports", () => jump("setting", "ippool")],
+                  ["RAS & VSA Dictionaries / IP Pool", () => jump("setting", "ras")],
                 ]}
               />
               <HomeCard

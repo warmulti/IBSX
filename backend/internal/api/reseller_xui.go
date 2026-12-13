@@ -300,3 +300,77 @@ func (s *Server) handleProvisionUserXUI(w http.ResponseWriter, r *http.Request) 
 	s.audit(r, "provision_xui_user", "user", u.Username, map[string]string{"panel_id": panelID, "inbound_id": fmt.Sprintf("%d", inboundID)})
 	writeJSON(w, http.StatusOK, u)
 }
+
+// --- Native Telegram Bot Settings Endpoints ---
+
+func (s *Server) handleGetBotSettings(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.Store.GetBotSettings(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var status map[string]any
+	if s.Bot != nil {
+		status = s.Bot.Status()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings": cfg,
+		"runtime":  status,
+	})
+}
+
+func (s *Server) handleSaveBotSettings(w http.ResponseWriter, r *http.Request) {
+	var cfg models.BotSettings
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.Store.SaveBotSettings(r.Context(), &cfg); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var reloadErr string
+	if s.Bot != nil {
+		if err := s.Bot.Reload(r.Context()); err != nil {
+			reloadErr = err.Error()
+		}
+	}
+	updated, _ := s.Store.GetBotSettings(r.Context())
+	var status map[string]any
+	if s.Bot != nil {
+		status = s.Bot.Status()
+	}
+	s.audit(r, "update_telegram_bot", "bot", fmt.Sprintf("enabled=%v", cfg.Enabled), nil)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings": updated,
+		"runtime":  status,
+		"error":    reloadErr,
+	})
+}
+
+func (s *Server) handleTestBotSettings(w http.ResponseWriter, r *http.Request) {
+	var cfg models.BotSettings
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if cfg.BotToken == "" {
+		if ex, err := s.Store.GetBotSettings(r.Context()); err == nil {
+			cfg.BotToken = ex.BotToken
+		}
+	}
+	if s.Bot == nil {
+		writeErr(w, http.StatusInternalServerError, "bot manager unavailable")
+		return
+	}
+	botUser, err := s.Bot.TestConfig(r.Context(), &cfg)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"bot_username": botUser,
+		"message":      fmt.Sprintf("اتصال به ربات تلگرام @%s با موفقیت برقرار شد!", botUser),
+	})
+}

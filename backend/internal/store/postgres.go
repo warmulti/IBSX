@@ -137,11 +137,11 @@ func (s *PostgresStore) GetAdmin(ctx context.Context, id string) (*models.Admin,
 	var permsRaw, grpRaw []byte
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, legacy_ibsng_id, username, password_hash, full_name, role, parent_id,
-		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids,
+		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids, telegram_chat_id,
 		       permissions, comment, is_active, created_at, updated_at
 		FROM admins WHERE id = $1`, id).
 		Scan(&a.ID, &a.LegacyIBSngID, &a.Username, &a.PasswordHash, &a.FullName, &a.Role, &a.ParentID,
-			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw,
+			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw, &a.TelegramChatID,
 			&permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -159,11 +159,33 @@ func (s *PostgresStore) GetAdminByUsername(ctx context.Context, username string)
 	var permsRaw, grpRaw []byte
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, legacy_ibsng_id, username, password_hash, full_name, role, parent_id,
-		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids,
+		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids, telegram_chat_id,
 		       permissions, comment, is_active, created_at, updated_at
 		FROM admins WHERE LOWER(username) = LOWER($1)`, username).
 		Scan(&a.ID, &a.LegacyIBSngID, &a.Username, &a.PasswordHash, &a.FullName, &a.Role, &a.ParentID,
-			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw,
+			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw, &a.TelegramChatID,
+			&permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(permsRaw, &a.Permissions)
+	_ = json.Unmarshal(grpRaw, &a.AllowedGroupIDs)
+	return &a, nil
+}
+
+func (s *PostgresStore) GetAdminByTelegramID(ctx context.Context, chatID int64) (*models.Admin, error) {
+	var a models.Admin
+	var permsRaw, grpRaw []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, legacy_ibsng_id, username, password_hash, full_name, role, parent_id,
+		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids, telegram_chat_id,
+		       permissions, comment, is_active, created_at, updated_at
+		FROM admins WHERE telegram_chat_id = $1`, chatID).
+		Scan(&a.ID, &a.LegacyIBSngID, &a.Username, &a.PasswordHash, &a.FullName, &a.Role, &a.ParentID,
+			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw, &a.TelegramChatID,
 			&permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -179,7 +201,7 @@ func (s *PostgresStore) GetAdminByUsername(ctx context.Context, username string)
 func (s *PostgresStore) ListAdmins(ctx context.Context) ([]*models.Admin, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, legacy_ibsng_id, username, full_name, role, parent_id,
-		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids,
+		       deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids, telegram_chat_id,
 		       permissions, comment, is_active, created_at, updated_at
 		FROM admins ORDER BY username ASC`)
 	if err != nil {
@@ -191,7 +213,7 @@ func (s *PostgresStore) ListAdmins(ctx context.Context) ([]*models.Admin, error)
 		var a models.Admin
 		var permsRaw, grpRaw []byte
 		if err := rows.Scan(&a.ID, &a.LegacyIBSngID, &a.Username, &a.FullName, &a.Role, &a.ParentID,
-			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw,
+			&a.DepositBalance, &a.DepositLimit, &a.DiscountPercent, &a.MaxUsers, &grpRaw, &a.TelegramChatID,
 			&permsRaw, &a.Comment, &a.IsActive, &a.CreatedAt, &a.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -210,11 +232,11 @@ func (s *PostgresStore) CreateAdmin(ctx context.Context, a *models.Admin) error 
 	grpRaw, _ := json.Marshal(a.AllowedGroupIDs)
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO admins (id, legacy_ibsng_id, username, password_hash, full_name, role, parent_id,
-		                    deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids,
+		                    deposit_balance, deposit_limit, discount_percent, max_users, allowed_group_ids, telegram_chat_id,
 		                    permissions, comment, is_active)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 		a.ID, a.LegacyIBSngID, a.Username, a.PasswordHash, a.FullName, a.Role, a.ParentID,
-		a.DepositBalance, a.DepositLimit, a.DiscountPercent, a.MaxUsers, grpRaw,
+		a.DepositBalance, a.DepositLimit, a.DiscountPercent, a.MaxUsers, grpRaw, a.TelegramChatID,
 		permsRaw, a.Comment, a.IsActive)
 	return err
 }
@@ -226,11 +248,11 @@ func (s *PostgresStore) UpdateAdmin(ctx context.Context, a *models.Admin) error 
 		UPDATE admins
 		SET password_hash=COALESCE(NULLIF($2,''), password_hash),
 		    full_name=$3, role=$4, deposit_balance=$5, deposit_limit=$6,
-		    discount_percent=$7, max_users=$8, allowed_group_ids=$9,
-		    permissions=$10, comment=$11, is_active=$12, updated_at=NOW()
+		    discount_percent=$7, max_users=$8, allowed_group_ids=$9, telegram_chat_id=$10,
+		    permissions=$11, comment=$12, is_active=$13, updated_at=NOW()
 		WHERE id=$1`,
 		a.ID, a.PasswordHash, a.FullName, a.Role, a.DepositBalance, a.DepositLimit,
-		a.DiscountPercent, a.MaxUsers, grpRaw, permsRaw, a.Comment, a.IsActive)
+		a.DiscountPercent, a.MaxUsers, grpRaw, a.TelegramChatID, permsRaw, a.Comment, a.IsActive)
 	return err
 }
 
@@ -438,6 +460,70 @@ func (s *PostgresStore) DeleteXUIPanel(ctx context.Context, id string) error {
 
 func (s *PostgresStore) UpdateXUIPanelStatus(ctx context.Context, id string, syncedAt time.Time, status string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE xui_panels SET last_sync_at=$2, last_status=$3 WHERE id=$1`, id, syncedAt, status)
+	return err
+}
+
+// --- Telegram Bot Settings ---
+func (s *PostgresStore) GetBotSettings(ctx context.Context) (*models.BotSettings, error) {
+	var cfg models.BotSettings
+	var idsRaw []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT enabled, bot_token, api_base_url, proxy_url, admin_chat_ids, welcome_message,
+		       support_contact, payment_card_info, username_prefix, username_mode, username_length,
+		       password_mode, password_length, bot_username, last_status, updated_at
+		FROM bot_settings WHERE id = 1`).
+		Scan(&cfg.Enabled, &cfg.BotToken, &cfg.APIBaseURL, &cfg.ProxyURL, &idsRaw, &cfg.WelcomeMessage,
+			&cfg.SupportContact, &cfg.PaymentCardInfo, &cfg.UsernamePrefix, &cfg.UsernameMode, &cfg.UsernameLength,
+			&cfg.PasswordMode, &cfg.PasswordLength, &cfg.BotUsername, &cfg.LastStatus, &cfg.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &models.BotSettings{
+			APIBaseURL:     "https://api.telegram.org",
+			WelcomeMessage: "به ربات مدیریت و فروش سرویس IBS-Next خوش آمدید.",
+			UsernamePrefix: "vpn",
+			UsernameMode:   "random_digits",
+			UsernameLength: 6,
+			PasswordMode:   "random_digits",
+			PasswordLength: 6,
+			LastStatus:     "stopped",
+		}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(idsRaw, &cfg.AdminChatIDs)
+	return &cfg, nil
+}
+
+func (s *PostgresStore) SaveBotSettings(ctx context.Context, cfg *models.BotSettings) error {
+	idsRaw, _ := json.Marshal(cfg.AdminChatIDs)
+	if strings.TrimSpace(cfg.APIBaseURL) == "" {
+		cfg.APIBaseURL = "https://api.telegram.org"
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO bot_settings (id, enabled, bot_token, api_base_url, proxy_url, admin_chat_ids, welcome_message,
+		                          support_contact, payment_card_info, username_prefix, username_mode, username_length,
+		                          password_mode, password_length, bot_username, last_status, updated_at)
+		VALUES (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW())
+		ON CONFLICT (id) DO UPDATE SET
+		    enabled = EXCLUDED.enabled,
+		    bot_token = COALESCE(NULLIF(EXCLUDED.bot_token,''), bot_settings.bot_token),
+		    api_base_url = EXCLUDED.api_base_url,
+		    proxy_url = EXCLUDED.proxy_url,
+		    admin_chat_ids = EXCLUDED.admin_chat_ids,
+		    welcome_message = EXCLUDED.welcome_message,
+		    support_contact = EXCLUDED.support_contact,
+		    payment_card_info = EXCLUDED.payment_card_info,
+		    username_prefix = EXCLUDED.username_prefix,
+		    username_mode = EXCLUDED.username_mode,
+		    username_length = EXCLUDED.username_length,
+		    password_mode = EXCLUDED.password_mode,
+		    password_length = EXCLUDED.password_length,
+		    bot_username = COALESCE(NULLIF(EXCLUDED.bot_username,''), bot_settings.bot_username),
+		    last_status = EXCLUDED.last_status,
+		    updated_at = NOW()`,
+		cfg.Enabled, cfg.BotToken, cfg.APIBaseURL, cfg.ProxyURL, idsRaw, cfg.WelcomeMessage,
+		cfg.SupportContact, cfg.PaymentCardInfo, cfg.UsernamePrefix, cfg.UsernameMode, cfg.UsernameLength,
+		cfg.PasswordMode, cfg.PasswordLength, cfg.BotUsername, cfg.LastStatus)
 	return err
 }
 

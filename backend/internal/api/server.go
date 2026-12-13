@@ -18,6 +18,7 @@ import (
 	"github.com/ibs-next/backend/internal/radius/dict"
 	"github.com/ibs-next/backend/internal/ras"
 	"github.com/ibs-next/backend/internal/store"
+	"github.com/ibs-next/backend/internal/tgbot"
 	"github.com/ibs-next/backend/internal/xui"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -28,6 +29,7 @@ type Server struct {
 	RAS         *ras.Manager
 	Dict        *dict.Registry
 	XUI         *xui.Manager
+	Bot         *tgbot.Manager
 	JWTSecret   []byte
 	CORSOrigins []string
 
@@ -35,13 +37,14 @@ type Server struct {
 	sseClients map[chan string]struct{}
 }
 
-func NewServer(st store.Repository, eng *billing.Engine, rasMgr *ras.Manager, reg *dict.Registry, xuiMgr *xui.Manager, jwtSecret string, corsOrigins []string) *Server {
+func NewServer(st store.Repository, eng *billing.Engine, rasMgr *ras.Manager, reg *dict.Registry, xuiMgr *xui.Manager, botMgr *tgbot.Manager, jwtSecret string, corsOrigins []string) *Server {
 	s := &Server{
 		Store:       st,
 		Engine:      eng,
 		RAS:         rasMgr,
 		Dict:        reg,
 		XUI:         xuiMgr,
+		Bot:         botMgr,
 		JWTSecret:   []byte(jwtSecret),
 		CORSOrigins: corsOrigins,
 		sseClients:  make(map[chan string]struct{}),
@@ -188,9 +191,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/logs/deposits", authed(s.handleListDepositLogs))
 	mux.HandleFunc("GET /api/v1/logs/audit", adminOnly(s.handleListAuditLogs))
 
-	// Settings: Clean Reports & IBSng Database Restore
+	// Settings: Clean Reports, IBSng Database Restore & Native Telegram Bot
 	mux.HandleFunc("POST /api/v1/settings/clean-reports", adminOnly(s.handleCleanReports))
 	mux.HandleFunc("POST /api/v1/settings/restore-ibsng", adminOnly(s.handleRestoreIBSng))
+	mux.HandleFunc("GET /api/v1/bot/settings", adminOnly(s.handleGetBotSettings))
+	mux.HandleFunc("PUT /api/v1/bot/settings", adminOnly(s.handleSaveBotSettings))
+	mux.HandleFunc("POST /api/v1/bot/test", adminOnly(s.handleTestBotSettings))
 
 	return s.corsMiddleware(mux)
 }
