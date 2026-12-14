@@ -107,3 +107,46 @@ func TestSanaei3XUIClientProvisionAndSync(t *testing.T) {
 		t.Fatalf("expected reset traffic call, err=%v", err)
 	}
 }
+
+func TestSanaei3XUIAPIKeyBearerAuth(t *testing.T) {
+	const wantKey = "yj8Ilzl3hDt6jPf8aaGWNMi7txfn9grhvTZVJkHYqBdrCw05"
+	loginCalled := false
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/login") {
+			loginCalled = true
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+wantKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"success": true,
+			"obj": []map[string]any{
+				{"id": 24, "remark": "VIP", "protocol": "vless", "port": 443, "enable": true},
+			},
+		})
+	}))
+	defer ts.Close()
+
+	panel := &models.XUIPanel{
+		Name:     "SibSub-3XUI",
+		BaseURL:  ts.URL + "/ViiQ0QgTsByfkmqJjs/",
+		APIKey:   wantKey,
+		IsActive: true,
+	}
+	mgr := xui.NewManager(store.NewMemoryStore("admin", "admin123"))
+	inbounds, err := mgr.TestPanel(context.Background(), panel)
+	if err != nil {
+		t.Fatalf("TestPanel with API key failed: %v", err)
+	}
+	if loginCalled {
+		t.Fatalf("expected /login NOT to be called when APIKey is configured")
+	}
+	if len(inbounds) != 1 || inbounds[0].ID != 24 {
+		t.Fatalf("unexpected inbounds: %+v", inbounds)
+	}
+}

@@ -10,6 +10,9 @@ export function getApiBase(): string {
     ) {
       return configured.replace(/\/$/, "");
     }
+    if (window.location.protocol === "https:") {
+      return "";
+    }
     return `${window.location.protocol}//${window.location.hostname}:8080`;
   }
   return (configured || "http://localhost:8080").replace(/\/$/, "");
@@ -38,6 +41,7 @@ export interface XUIPanel {
   base_url: string;
   username: string;
   password?: string;
+  api_key?: string;
   public_host: string;
   sub_base_url: string;
   insecure_tls: boolean;

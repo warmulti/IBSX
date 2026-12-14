@@ -396,7 +396,7 @@ func (s *PostgresStore) DeleteVSA(ctx context.Context, id string) error {
 // --- Sanaei 3X-UI Panels ---
 func (s *PostgresStore) ListXUIPanels(ctx context.Context) ([]*models.XUIPanel, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, base_url, username, password, public_host, sub_base_url,
+		SELECT id, name, base_url, username, password, api_key, public_host, sub_base_url,
 		       insecure_tls, is_active, sync_interval_sec, last_sync_at, last_status, description, created_at, updated_at
 		FROM xui_panels ORDER BY name ASC`)
 	if err != nil {
@@ -406,7 +406,7 @@ func (s *PostgresStore) ListXUIPanels(ctx context.Context) ([]*models.XUIPanel, 
 	var out []*models.XUIPanel
 	for rows.Next() {
 		var p models.XUIPanel
-		if err := rows.Scan(&p.ID, &p.Name, &p.BaseURL, &p.Username, &p.Password, &p.PublicHost, &p.SubBaseURL,
+		if err := rows.Scan(&p.ID, &p.Name, &p.BaseURL, &p.Username, &p.Password, &p.APIKey, &p.PublicHost, &p.SubBaseURL,
 			&p.InsecureTLS, &p.IsActive, &p.SyncIntervalSec, &p.LastSyncAt, &p.LastStatus, &p.Description, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -418,10 +418,10 @@ func (s *PostgresStore) ListXUIPanels(ctx context.Context) ([]*models.XUIPanel, 
 func (s *PostgresStore) GetXUIPanel(ctx context.Context, id string) (*models.XUIPanel, error) {
 	var p models.XUIPanel
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, base_url, username, password, public_host, sub_base_url,
+		SELECT id, name, base_url, username, password, api_key, public_host, sub_base_url,
 		       insecure_tls, is_active, sync_interval_sec, last_sync_at, last_status, description, created_at, updated_at
 		FROM xui_panels WHERE id=$1`, id).
-		Scan(&p.ID, &p.Name, &p.BaseURL, &p.Username, &p.Password, &p.PublicHost, &p.SubBaseURL,
+		Scan(&p.ID, &p.Name, &p.BaseURL, &p.Username, &p.Password, &p.APIKey, &p.PublicHost, &p.SubBaseURL,
 			&p.InsecureTLS, &p.IsActive, &p.SyncIntervalSec, &p.LastSyncAt, &p.LastStatus, &p.Description, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -437,19 +437,21 @@ func (s *PostgresStore) CreateXUIPanel(ctx context.Context, p *models.XUIPanel) 
 		p.SyncIntervalSec = 60
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO xui_panels (id, name, base_url, username, password, public_host, sub_base_url, insecure_tls, is_active, sync_interval_sec, description)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-		p.ID, p.Name, p.BaseURL, p.Username, p.Password, p.PublicHost, p.SubBaseURL, p.InsecureTLS, p.IsActive, p.SyncIntervalSec, p.Description)
+		INSERT INTO xui_panels (id, name, base_url, username, password, api_key, public_host, sub_base_url, insecure_tls, is_active, sync_interval_sec, description)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		p.ID, p.Name, p.BaseURL, p.Username, p.Password, p.APIKey, p.PublicHost, p.SubBaseURL, p.InsecureTLS, p.IsActive, p.SyncIntervalSec, p.Description)
 	return err
 }
 
 func (s *PostgresStore) UpdateXUIPanel(ctx context.Context, p *models.XUIPanel) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE xui_panels
-		SET name=$2, base_url=$3, username=$4, password=COALESCE(NULLIF($5,''), password),
-		    public_host=$6, sub_base_url=$7, insecure_tls=$8, is_active=$9, sync_interval_sec=$10, description=$11, updated_at=NOW()
+		SET name=$2, base_url=$3, username=$4,
+		    password=COALESCE(NULLIF($5,''), password),
+		    api_key=COALESCE(NULLIF($6,''), api_key),
+		    public_host=$7, sub_base_url=$8, insecure_tls=$9, is_active=$10, sync_interval_sec=$11, description=$12, updated_at=NOW()
 		WHERE id=$1`,
-		p.ID, p.Name, p.BaseURL, p.Username, p.Password, p.PublicHost, p.SubBaseURL, p.InsecureTLS, p.IsActive, p.SyncIntervalSec, p.Description)
+		p.ID, p.Name, p.BaseURL, p.Username, p.Password, p.APIKey, p.PublicHost, p.SubBaseURL, p.InsecureTLS, p.IsActive, p.SyncIntervalSec, p.Description)
 	return err
 }
 

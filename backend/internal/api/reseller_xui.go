@@ -153,10 +153,11 @@ func (s *Server) handleListXUIPanels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Strip passwords for resellers
+	// Strip secrets for resellers
 	if isReseller(r) {
 		for _, p := range list {
 			p.Password = ""
+			p.APIKey = ""
 		}
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -170,8 +171,13 @@ func (s *Server) handleCreateXUIPanel(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Name = strings.TrimSpace(p.Name)
 	p.BaseURL = strings.TrimSpace(p.BaseURL)
-	if p.Name == "" || p.BaseURL == "" || p.Username == "" || p.Password == "" {
-		writeErr(w, http.StatusBadRequest, "name, base_url, username, and password are required")
+	p.APIKey = strings.TrimSpace(p.APIKey)
+	if p.Name == "" || p.BaseURL == "" {
+		writeErr(w, http.StatusBadRequest, "name and base_url are required")
+		return
+	}
+	if p.APIKey == "" && (strings.TrimSpace(p.Username) == "" || strings.TrimSpace(p.Password) == "") {
+		writeErr(w, http.StatusBadRequest, "either api_key or username+password is required")
 		return
 	}
 	p.IsActive = true
@@ -191,11 +197,13 @@ func (s *Server) handleUpdateXUIPanel(w http.ResponseWriter, r *http.Request) {
 	}
 	p := *existing
 	p.Password = ""
+	p.APIKey = ""
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 	p.ID = existing.ID
+	p.APIKey = strings.TrimSpace(p.APIKey)
 	if p.SyncIntervalSec <= 0 {
 		p.SyncIntervalSec = 60
 	}

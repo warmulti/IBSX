@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, Radio, RefreshCw, Server, Trash2, CheckCircle2, AlertTriangle, Edit3 } from "lucide-react";
+import { Plus, Radio, RefreshCw, Server, Trash2, CheckCircle2, AlertTriangle, Edit3, KeyRound, User } from "lucide-react";
 import { apiFetch, XUIInbound, XUIPanel } from "@/lib/api";
 
 interface Props {
@@ -13,7 +13,9 @@ interface Props {
 const EMPTY_XUI = {
   name: "",
   base_url: "https://",
-  username: "admin",
+  auth_mode: "api_key" as "api_key" | "password",
+  api_key: "",
+  username: "",
   password: "",
   public_host: "",
   sub_base_url: "",
@@ -43,10 +45,13 @@ export function XUIPanelsTab({ token, panels, onRefresh }: Props) {
 
   function startEdit(p: XUIPanel) {
     setEditID(p.id);
+    const usesKey = Boolean(p.api_key) || !p.username;
     setForm({
       name: p.name || "",
       base_url: p.base_url || "https://",
-      username: p.username || "admin",
+      auth_mode: usesKey ? "api_key" : "password",
+      api_key: "",
+      username: p.username || "",
       password: "",
       public_host: p.public_host || "",
       sub_base_url: p.sub_base_url || "",
@@ -64,16 +69,28 @@ export function XUIPanelsTab({ token, panels, onRefresh }: Props) {
     setErr("");
     setMsg("");
     try {
+      const payload = {
+        name: form.name,
+        base_url: form.base_url,
+        api_key: form.auth_mode === "api_key" ? form.api_key : "",
+        username: form.auth_mode === "password" ? form.username : "",
+        password: form.auth_mode === "password" ? form.password : "",
+        public_host: form.public_host,
+        sub_base_url: form.sub_base_url,
+        insecure_tls: form.insecure_tls,
+        is_active: form.is_active,
+        description: form.description,
+      };
       if (editID) {
         await apiFetch(`/api/v1/xui-panels/${editID}`, token, {
           method: "PUT",
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
         setMsg(`تنظیمات پنل 3X-UI «${form.name}» با موفقیت ذخیره شد.`);
       } else {
         await apiFetch("/api/v1/xui-panels", token, {
           method: "POST",
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
         setMsg(`پنل 3X-UI «${form.name}» با موفقیت اضافه شد.`);
       }
@@ -128,10 +145,10 @@ export function XUIPanelsTab({ token, panels, onRefresh }: Props) {
         <div>
           <h3 className="text-base font-bold text-white flex items-center gap-2">
             <Server className="w-5 h-5 text-cyan-400" />
-            اتصال به پنل‌های سنایی 3X-UI (VLESS / VMess / Trojan / Reality)
+            اتصال به پنل‌های سنایی 3X-UI (API Key / Bearer Token و نام کاربری)
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            می‌توانید چندین سرور 3X-UI اضافه یا ویرایش کنید و هر گروه را به Inbound دلخواه متصل کنید تا اکانت‌ها خودکار ساخته و ترافیک‌شان همگام‌سازی شود.
+            پشتیبانی کامل از <strong>API Key (Authorization: Bearer)</strong> نسخه‌های جدید سنایی 3X-UI و همچنین روش قدیمی یوزرنیم/رمز عبور.
           </p>
         </div>
         <button
@@ -147,25 +164,66 @@ export function XUIPanelsTab({ token, panels, onRefresh }: Props) {
 
       {showForm && (
         <form onSubmit={handleSave} className="p-5 rounded-2xl bg-slate-900/90 border border-cyan-500/30 grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="md:col-span-3 flex items-center justify-between border-b border-slate-800 pb-2">
+          <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
             <h4 className="font-bold text-cyan-300 text-sm">
               {editID ? `✏️ ویرایش پنل 3X-UI (${form.name})` : "➕ افزودن سرور 3X-UI جدید"}
             </h4>
-            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-              <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
-              فعال (Active)
-            </label>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, auth_mode: "api_key" })}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                  form.auth_mode === "api_key"
+                    ? "bg-emerald-500 text-slate-950"
+                    : "bg-slate-800 text-slate-300"
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" /> API Key (پیشنهادی)
+              </button>
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, auth_mode: "password" })}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                  form.auth_mode === "password"
+                    ? "bg-cyan-500 text-slate-950"
+                    : "bg-slate-800 text-slate-300"
+                }`}
+              >
+                <User className="w-3.5 h-3.5" /> یوزر و رمز عبور
+              </button>
+              <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer mr-2">
+                <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
+                فعال
+              </label>
+            </div>
           </div>
-          <input required placeholder="نام سرور (مثلاً Germany-3XUI)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />
-          <input required placeholder="آدرس کامل پنل (https://ip:2053/webpath)" value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} className="md:col-span-2 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono dir-ltr text-left" />
-          <input required placeholder="نام کاربری 3X-UI" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
-          <input required={!editID} type="password" placeholder={editID ? "رمز جدید (خالی = بدون تغییر)" : "رمز عبور 3X-UI"} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
-          <input placeholder="دامنه/IP عمومی برای لینک vless:// (اختیاری)" value={form.public_host} onChange={(e) => setForm({ ...form, public_host: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
+
+          <input required placeholder="نام سرور (مثلاً SibSub-3XUI)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm" />
+          <input required placeholder="آدرس کامل پنل (https://domain:8080/webpath/)" value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} className="md:col-span-2 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono dir-ltr text-left" />
+
+          {form.auth_mode === "api_key" ? (
+            <input
+              required={!editID}
+              type="password"
+              placeholder={editID ? "کلید API جدید (خالی = حفظ کلید فعلی)" : "API Key (Bearer Token از تنظیمات 3X-UI)"}
+              value={form.api_key}
+              onChange={(e) => setForm({ ...form, api_key: e.target.value })}
+              className="md:col-span-2 rounded-xl bg-slate-950 border border-emerald-500/40 px-3 py-2 text-sm font-mono dir-ltr text-left"
+            />
+          ) : (
+            <>
+              <input required={!editID} placeholder="نام کاربری 3X-UI" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
+              <input required={!editID} type="password" placeholder={editID ? "رمز جدید (خالی = بدون تغییر)" : "رمز عبور 3X-UI"} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono" />
+            </>
+          )}
+
+          <input placeholder="دامنه/IP عمومی برای لینک vless:// (اختیاری)" value={form.public_host} onChange={(e) => setForm({ ...form, public_host: e.target.value })} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono dir-ltr text-left" />
           <input placeholder="آدرس پایه سابسکریپشن (https://sub.domain:2096/sub)" value={form.sub_base_url} onChange={(e) => setForm({ ...form, sub_base_url: e.target.value })} className="md:col-span-2 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm font-mono dir-ltr text-left" />
           <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
             <input type="checkbox" checked={form.insecure_tls} onChange={(e) => setForm({ ...form, insecure_tls: e.target.checked })} />
             پذیرش گواهی SSL خودامضا (Self-Signed)
           </label>
+
           <div className="md:col-span-3 flex justify-end gap-2">
             <button type="button" onClick={() => { setShowForm(false); setEditID(null); }} className="px-4 py-2 rounded-xl bg-slate-800 text-sm">انصراف</button>
             <button type="submit" className="px-5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm">
@@ -182,9 +240,12 @@ export function XUIPanelsTab({ token, panels, onRefresh }: Props) {
             <div key={p.id} className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-white text-base">{p.name}</span>
                     <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[11px] font-mono">Sanaei 3X-UI</span>
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-mono ${p.api_key ? "bg-violet-500/15 text-violet-300" : "bg-slate-800 text-slate-300"}`}>
+                      {p.api_key ? "🔑 API Key" : "👤 User/Pass"}
+                    </span>
                     {!p.is_active && <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px]">غیرفعال</span>}
                   </div>
                   <div className="text-xs font-mono text-cyan-300 mt-1 dir-ltr text-right">{p.base_url}</div>
