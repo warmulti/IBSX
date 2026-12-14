@@ -126,7 +126,15 @@ func TestSanaei3XUIAPIKeyBearerAuth(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"success": true,
 			"obj": []map[string]any{
-				{"id": 24, "remark": "VIP", "protocol": "vless", "port": 443, "enable": true},
+				{
+					"id":             24,
+					"remark":         "VIP",
+					"protocol":       "vless",
+					"port":           443,
+					"enable":         true,
+					"settings":       map[string]any{"clients": []any{}},
+					"streamSettings": map[string]any{"network": "tcp", "security": "reality"},
+				},
 			},
 		})
 	}))
