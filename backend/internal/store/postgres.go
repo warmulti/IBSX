@@ -529,6 +529,144 @@ func (s *PostgresStore) SaveBotSettings(ctx context.Context, cfg *models.BotSett
 	return err
 }
 
+// --- SibVPN App Settings & Automated Crypto Orders ---
+func (s *PostgresStore) GetSibVPNSettings(ctx context.Context) (*models.SibVPNSettings, error) {
+	var cfg models.SibVPNSettings
+	err := s.pool.QueryRow(ctx, `
+		SELECT enabled, public_api_url, allow_registration, trial_enabled, trial_group_id,
+		       card_number, card_holder, support_telegram, usd_rate_toman,
+		       nowpayments_enabled, nowpayments_api_key, nowpayments_ipn_secret, nowpayments_sandbox,
+		       coinpayments_enabled, coinpayments_public_key, coinpayments_private_key,
+		       coinpayments_merchant_id, coinpayments_ipn_secret, coinpayments_currency, updated_at
+		FROM sibvpn_settings WHERE id = 1`).
+		Scan(
+			&cfg.Enabled, &cfg.PublicAPIURL, &cfg.AllowRegistration, &cfg.TrialEnabled, &cfg.TrialGroupID,
+			&cfg.CardNumber, &cfg.CardHolder, &cfg.SupportTelegram, &cfg.USDRateToman,
+			&cfg.NowPaymentsEnabled, &cfg.NowPaymentsAPIKey, &cfg.NowPaymentsIPNSecret, &cfg.NowPaymentsSandbox,
+			&cfg.CoinPaymentsEnabled, &cfg.CoinPaymentsPublicKey, &cfg.CoinPaymentsPrivateKey,
+			&cfg.CoinPaymentsMerchantID, &cfg.CoinPaymentsIPNSecret, &cfg.CoinPaymentsCurrency, &cfg.UpdatedAt,
+		)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &models.SibVPNSettings{
+			Enabled:              false,
+			AllowRegistration:    true,
+			TrialEnabled:         false,
+			USDRateToman:         65000,
+			CoinPaymentsCurrency: "USDT.TRC20",
+		}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func (s *PostgresStore) SaveSibVPNSettings(ctx context.Context, cfg *models.SibVPNSettings) error {
+	if cfg.USDRateToman <= 0 {
+		cfg.USDRateToman = 65000
+	}
+	if strings.TrimSpace(cfg.CoinPaymentsCurrency) == "" {
+		cfg.CoinPaymentsCurrency = "USDT.TRC20"
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO sibvpn_settings (
+			id, enabled, public_api_url, allow_registration, trial_enabled, trial_group_id,
+			card_number, card_holder, support_telegram, usd_rate_toman,
+			nowpayments_enabled, nowpayments_api_key, nowpayments_ipn_secret, nowpayments_sandbox,
+			coinpayments_enabled, coinpayments_public_key, coinpayments_private_key,
+			coinpayments_merchant_id, coinpayments_ipn_secret, coinpayments_currency, updated_at
+		) VALUES (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW())
+		ON CONFLICT (id) DO UPDATE SET
+			enabled = EXCLUDED.enabled,
+			public_api_url = EXCLUDED.public_api_url,
+			allow_registration = EXCLUDED.allow_registration,
+			trial_enabled = EXCLUDED.trial_enabled,
+			trial_group_id = EXCLUDED.trial_group_id,
+			card_number = EXCLUDED.card_number,
+			card_holder = EXCLUDED.card_holder,
+			support_telegram = EXCLUDED.support_telegram,
+			usd_rate_toman = EXCLUDED.usd_rate_toman,
+			nowpayments_enabled = EXCLUDED.nowpayments_enabled,
+			nowpayments_api_key = COALESCE(NULLIF(EXCLUDED.nowpayments_api_key,''), sibvpn_settings.nowpayments_api_key),
+			nowpayments_ipn_secret = COALESCE(NULLIF(EXCLUDED.nowpayments_ipn_secret,''), sibvpn_settings.nowpayments_ipn_secret),
+			nowpayments_sandbox = EXCLUDED.nowpayments_sandbox,
+			coinpayments_enabled = EXCLUDED.coinpayments_enabled,
+			coinpayments_public_key = COALESCE(NULLIF(EXCLUDED.coinpayments_public_key,''), sibvpn_settings.coinpayments_public_key),
+			coinpayments_private_key = COALESCE(NULLIF(EXCLUDED.coinpayments_private_key,''), sibvpn_settings.coinpayments_private_key),
+			coinpayments_merchant_id = EXCLUDED.coinpayments_merchant_id,
+			coinpayments_ipn_secret = COALESCE(NULLIF(EXCLUDED.coinpayments_ipn_secret,''), sibvpn_settings.coinpayments_ipn_secret),
+			coinpayments_currency = EXCLUDED.coinpayments_currency,
+			updated_at = NOW()`,
+		cfg.Enabled, cfg.PublicAPIURL, cfg.AllowRegistration, cfg.TrialEnabled, cfg.TrialGroupID,
+		cfg.CardNumber, cfg.CardHolder, cfg.SupportTelegram, cfg.USDRateToman,
+		cfg.NowPaymentsEnabled, cfg.NowPaymentsAPIKey, cfg.NowPaymentsIPNSecret, cfg.NowPaymentsSandbox,
+		cfg.CoinPaymentsEnabled, cfg.CoinPaymentsPublicKey, cfg.CoinPaymentsPrivateKey,
+		cfg.CoinPaymentsMerchantID, cfg.CoinPaymentsIPNSecret, cfg.CoinPaymentsCurrency,
+	)
+	return err
+}
+
+func (s *PostgresStore) CreateSibVPNOrder(ctx context.Context, o *models.SibVPNOrder) error {
+	if o.ID == "" {
+		o.ID = uuid.NewString()
+	}
+	if o.Status == "" {
+		o.Status = "pending"
+	}
+	if o.CreatedAt.IsZero() {
+		o.CreatedAt = time.Now()
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO sibvpn_orders (id, user_id, username, group_id, group_name, amount_toman, amount_usd, provider, external_id, pay_url, status, created_at, paid_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		o.ID, o.UserID, o.Username, o.GroupID, o.GroupName, o.AmountToman, o.AmountUSD, o.Provider, o.ExternalID, o.PayURL, o.Status, o.CreatedAt, o.PaidAt)
+	return err
+}
+
+func (s *PostgresStore) GetSibVPNOrder(ctx context.Context, id string) (*models.SibVPNOrder, error) {
+	var o models.SibVPNOrder
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, user_id, username, group_id, group_name, amount_toman, amount_usd, provider, external_id, pay_url, status, created_at, paid_at
+		FROM sibvpn_orders WHERE id = $1`, id).
+		Scan(&o.ID, &o.UserID, &o.Username, &o.GroupID, &o.GroupName, &o.AmountToman, &o.AmountUSD, &o.Provider, &o.ExternalID, &o.PayURL, &o.Status, &o.CreatedAt, &o.PaidAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+func (s *PostgresStore) UpdateSibVPNOrder(ctx context.Context, o *models.SibVPNOrder) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE sibvpn_orders SET external_id=$2, pay_url=$3, status=$4, paid_at=$5 WHERE id=$1`,
+		o.ID, o.ExternalID, o.PayURL, o.Status, o.PaidAt)
+	return err
+}
+
+func (s *PostgresStore) ListSibVPNOrders(ctx context.Context, limit int) ([]*models.SibVPNOrder, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, username, group_id, group_name, amount_toman, amount_usd, provider, external_id, pay_url, status, created_at, paid_at
+		FROM sibvpn_orders ORDER BY created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*models.SibVPNOrder
+	for rows.Next() {
+		var o models.SibVPNOrder
+		if err := rows.Scan(&o.ID, &o.UserID, &o.Username, &o.GroupID, &o.GroupName, &o.AmountToman, &o.AmountUSD, &o.Provider, &o.ExternalID, &o.PayURL, &o.Status, &o.CreatedAt, &o.PaidAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &o)
+	}
+	return out, nil
+}
+
 // --- IP Pools ---
 func (s *PostgresStore) ListIPPools(ctx context.Context) ([]*models.IPPool, error) {
 	rows, err := s.pool.Query(ctx, `

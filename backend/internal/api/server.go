@@ -97,17 +97,22 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 
-	// Optional SibVPN Mobile Client App API (enabled only when ENABLE_SIBVPN_API=true)
-	if s.SibVPN.Enabled {
-		mux.HandleFunc("POST /api/v1/client/login", s.handleClientLogin)
-		mux.HandleFunc("GET /api/v1/client/profile", s.subscriberAuthMiddleware(s.handleClientProfile))
-		mux.HandleFunc("GET /api/v1/client/sub", s.subscriberAuthMiddleware(s.handleClientSubscription))
-		mux.HandleFunc("POST /api/v1/sibvpn/login", s.handleClientLogin)
-		mux.HandleFunc("GET /api/v1/sibvpn/profile", s.subscriberAuthMiddleware(s.handleClientProfile))
-		mux.HandleFunc("GET /api/v1/sibvpn/sub", s.subscriberAuthMiddleware(s.handleClientSubscription))
-		mux.HandleFunc("GET /api/v1/sibvpn/plans", s.subscriberAuthMiddleware(s.handleClientPlans))
-		mux.HandleFunc("POST /api/v1/sibvpn/payment-receipt", s.subscriberAuthMiddleware(s.handleClientPaymentReceipt))
-	}
+	// SibVPN Mobile Client App API (hot-toggled live from Web Admin Panel -> Settings -> SibVPN, or ENABLE_SIBVPN_API=true)
+	mux.HandleFunc("GET /api/v1/sibvpn/config", s.requireSibVPNEnabled(s.handleClientPublicConfig))
+	mux.HandleFunc("POST /api/v1/sibvpn/register", s.requireSibVPNEnabled(s.handleClientRegister))
+	mux.HandleFunc("POST /api/v1/sibvpn/login", s.requireSibVPNEnabled(s.handleClientLogin))
+	mux.HandleFunc("GET /api/v1/sibvpn/profile", s.requireSibVPNEnabled(s.subscriberAuthMiddleware(s.handleClientProfile)))
+	mux.HandleFunc("GET /api/v1/sibvpn/sub", s.requireSibVPNEnabled(s.subscriberAuthMiddleware(s.handleClientSubscription)))
+	mux.HandleFunc("GET /api/v1/sibvpn/plans", s.requireSibVPNEnabled(s.subscriberAuthMiddleware(s.handleClientPlans)))
+	mux.HandleFunc("POST /api/v1/sibvpn/orders/crypto", s.requireSibVPNEnabled(s.subscriberAuthMiddleware(s.handleClientCreateCryptoOrder)))
+	mux.HandleFunc("POST /api/v1/sibvpn/payment-receipt", s.requireSibVPNEnabled(s.subscriberAuthMiddleware(s.handleClientPaymentReceipt)))
+	mux.HandleFunc("POST /api/v1/sibvpn/webhook/nowpayments", s.handleNowPaymentsWebhook)
+	mux.HandleFunc("POST /api/v1/sibvpn/webhook/coinpayments", s.handleCoinPaymentsWebhook)
+
+	// Legacy alias routes
+	mux.HandleFunc("POST /api/v1/client/login", s.requireSibVPNEnabled(s.handleClientLogin))
+	mux.HandleFunc("GET /api/v1/client/profile", s.requireSibVPNEnabled(s.subscriberAuthMiddleware(s.handleClientProfile)))
+	mux.HandleFunc("GET /api/v1/client/sub", s.requireSibVPNEnabled(s.subscriberAuthMiddleware(s.handleClientSubscription)))
 
 	authed := func(h http.HandlerFunc) http.HandlerFunc {
 		return s.authMiddleware(h)
@@ -212,6 +217,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/bot/settings", adminOnly(s.handleGetBotSettings))
 	mux.HandleFunc("PUT /api/v1/bot/settings", adminOnly(s.handleSaveBotSettings))
 	mux.HandleFunc("POST /api/v1/bot/test", adminOnly(s.handleTestBotSettings))
+
+	// Admin Web UI endpoints for managing SibVPN App Settings & Automated Crypto Orders (zero .env edits)
+	mux.HandleFunc("GET /api/v1/sibvpn/admin/settings", adminOnly(s.handleAdminGetSibVPNSettings))
+	mux.HandleFunc("PUT /api/v1/sibvpn/admin/settings", adminOnly(s.handleAdminSaveSibVPNSettings))
+	mux.HandleFunc("GET /api/v1/sibvpn/admin/orders", adminOnly(s.handleAdminListSibVPNOrders))
 
 	return s.corsMiddleware(mux)
 }

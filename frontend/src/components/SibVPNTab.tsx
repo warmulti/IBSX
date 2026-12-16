@@ -1,0 +1,486 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CreditCard,
+  Coins,
+  Power,
+  RefreshCw,
+  Save,
+  Smartphone,
+  UserPlus,
+} from "lucide-react";
+import { apiFetch, UserGroup } from "@/lib/api";
+
+interface SibVPNSettings {
+  enabled: boolean;
+  public_api_url: string;
+  allow_registration: boolean;
+  trial_enabled: boolean;
+  trial_group_id: string;
+  card_number: string;
+  card_holder: string;
+  support_telegram: string;
+  usd_rate_toman: number;
+  nowpayments_enabled: boolean;
+  nowpayments_api_key?: string;
+  nowpayments_ipn_secret?: string;
+  nowpayments_sandbox: boolean;
+  coinpayments_enabled: boolean;
+  coinpayments_public_key?: string;
+  coinpayments_private_key?: string;
+  coinpayments_merchant_id: string;
+  coinpayments_ipn_secret?: string;
+  coinpayments_currency: string;
+}
+
+interface SibVPNOrder {
+  id: string;
+  username: string;
+  group_name: string;
+  amount_toman: number;
+  amount_usd: number;
+  provider: string;
+  external_id: string;
+  status: string;
+  created_at: string;
+  paid_at?: string;
+}
+
+export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[] }) {
+  const [cfg, setCfg] = useState<SibVPNSettings>({
+    enabled: false,
+    public_api_url: "",
+    allow_registration: true,
+    trial_enabled: false,
+    trial_group_id: "",
+    card_number: "",
+    card_holder: "",
+    support_telegram: "",
+    usd_rate_toman: 65000,
+    nowpayments_enabled: false,
+    nowpayments_api_key: "",
+    nowpayments_ipn_secret: "",
+    nowpayments_sandbox: false,
+    coinpayments_enabled: false,
+    coinpayments_public_key: "",
+    coinpayments_private_key: "",
+    coinpayments_merchant_id: "",
+    coinpayments_ipn_secret: "",
+    coinpayments_currency: "USDT.TRC20",
+  });
+  const [secrets, setSecrets] = useState<Record<string, boolean>>({});
+  const [orders, setOrders] = useState<SibVPNOrder[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [res, ord] = await Promise.all([
+        apiFetch<{ settings: SibVPNSettings; secrets_configured: Record<string, boolean> }>(
+          "/api/v1/sibvpn/admin/settings",
+          token
+        ),
+        apiFetch<SibVPNOrder[]>("/api/v1/sibvpn/admin/orders?limit=50", token).catch(() => []),
+      ]);
+      if (res.settings) {
+        setCfg((prev) => ({
+          ...prev,
+          ...res.settings,
+          nowpayments_api_key: "",
+          nowpayments_ipn_secret: "",
+          coinpayments_public_key: "",
+          coinpayments_private_key: "",
+          coinpayments_ipn_secret: "",
+        }));
+      }
+      if (res.secrets_configured) setSecrets(res.secrets_configured);
+      setOrders(ord || []);
+    } catch {
+      // ignore
+    }
+  }, [token]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>(
+        "/api/v1/sibvpn/admin/settings",
+        token,
+        {
+          method: "PUT",
+          body: JSON.stringify(cfg),
+        }
+      );
+      setMsg({ ok: true, text: res.message || "تنظیمات SibVPN با موفقیت ذخیره شد." });
+      await load();
+    } catch (err: unknown) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : "خطا در ذخیره تنظیمات" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const baseWebhook = (cfg.public_api_url || "https://ibsx.sibvpn.com").replace(/\/+$/, "");
+
+  return (
+    <form onSubmit={handleSave} className="space-y-5">
+      {/* Header & Master Enable Toggle */}
+      <div className="p-5 rounded-2xl bg-gradient-to-br from-slate-900 to-teal-950/30 border border-teal-500/30 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2.5 rounded-xl bg-teal-500/15 text-teal-400">
+            <Smartphone className="w-6 h-6" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-white">مدیریت اپلیکیشن اندروید SibVPN (بدون نیاز به .env)</h3>
+            <p className="text-xs text-slate-400 mt-1">
+              روشن/خاموش کردن API اپ موبایل، ثبت‌نام، اکانت تست، درگاه‌های خودکار ارز دیجیتال (NOWPayments / CoinPayments) و کارت‌به‌کارت به‌صورت زنده از همین پنل.
+            </p>
+          </div>
+        </div>
+        <label className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+          <Power className={`w-4 h-4 ${cfg.enabled ? "text-emerald-400" : "text-slate-500"}`} />
+          <input
+            type="checkbox"
+            checked={cfg.enabled}
+            onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })}
+            className="accent-teal-500"
+          />
+          <span className={`text-xs font-bold ${cfg.enabled ? "text-emerald-400" : "text-slate-400"}`}>
+            {cfg.enabled ? "API اپلیکیشن SibVPN فعال است" : "API اپلیکیشن SibVPN غیرفعال است"}
+          </span>
+        </label>
+      </div>
+
+      {msg && (
+        <div
+          className={`p-3 rounded-xl text-xs flex items-center gap-2 border ${
+            msg.ok
+              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+              : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+          }`}
+        >
+          {msg.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+          {msg.text}
+        </div>
+      )}
+
+      {/* 1. Registration & Optional Trial (OFF by default) */}
+      <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-bold text-white">
+          <UserPlus className="w-4 h-4 text-cyan-400" />
+          تنظیمات عمومی، ثبت‌نام و اکانت تست
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">آدرس عمومی سرور IBSx (برای Webhook درگاه پرداخت)</label>
+            <input
+              value={cfg.public_api_url}
+              onChange={(e) => setCfg({ ...cfg, public_api_url: e.target.value })}
+              placeholder="https://ibsx.sibvpn.com"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">نرخ تبدیل دلار به تومان (برای فاکتور ارز دیجیتال)</label>
+            <input
+              type="number"
+              value={cfg.usd_rate_toman}
+              onChange={(e) => setCfg({ ...cfg, usd_rate_toman: parseFloat(e.target.value) || 65000 })}
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+          <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer p-3 rounded-xl bg-slate-950 border border-slate-800">
+            <input
+              type="checkbox"
+              checked={cfg.allow_registration}
+              onChange={(e) => setCfg({ ...cfg, allow_registration: e.target.checked })}
+              className="accent-cyan-500"
+            />
+            اجازه ثبت‌نام کاربر جدید در اپلیکیشن
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer p-3 rounded-xl bg-slate-950 border border-slate-800">
+            <input
+              type="checkbox"
+              checked={cfg.trial_enabled}
+              onChange={(e) => setCfg({ ...cfg, trial_enabled: e.target.checked })}
+              className="accent-amber-500"
+            />
+            فعالسازی اکانت تست رایگان هنگام ثبت‌نام (پیش‌فرض خاموش)
+          </label>
+
+          <div>
+            <select
+              disabled={!cfg.trial_enabled}
+              value={cfg.trial_group_id}
+              onChange={(e) => setCfg({ ...cfg, trial_group_id: e.target.value })}
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-xs disabled:opacity-40"
+            >
+              <option value="">-- انتخاب گروه اکانت تست --</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. Card-to-Card & Telegram Support */}
+      <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-bold text-white">
+          <CreditCard className="w-4 h-4 text-emerald-400" />
+          پرداخت کارت‌به‌کارت و پشتیبانی تلگرام
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">شماره کارت بانکی</label>
+            <input
+              value={cfg.card_number}
+              onChange={(e) => setCfg({ ...cfg, card_number: e.target.value })}
+              placeholder="6037-XXXX-XXXX-XXXX"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">نام صاحب کارت</label>
+            <input
+              value={cfg.card_holder}
+              onChange={(e) => setCfg({ ...cfg, card_holder: e.target.value })}
+              placeholder="نام و نام خانوادگی"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">آیدی تلگرام پشتیبانی (برای ارسال فیش و چت)</label>
+            <input
+              value={cfg.support_telegram}
+              onChange={(e) => setCfg({ ...cfg, support_telegram: e.target.value })}
+              placeholder="@YourSupportID"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Automated Crypto Gateways (NOWPayments & CoinPayments) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* NOWPayments */}
+        <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-bold text-white">
+              <Coins className="w-4 h-4 text-amber-400" />
+              درگاه خودکار NOWPayments
+            </div>
+            <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cfg.nowpayments_enabled}
+                onChange={(e) => setCfg({ ...cfg, nowpayments_enabled: e.target.checked })}
+                className="accent-amber-500"
+              />
+              فعال
+            </label>
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">
+              API Key {secrets.nowpayments_api_key && <span className="text-emerald-400">(تنظیم شده ✓)</span>}
+            </label>
+            <input
+              type="password"
+              value={cfg.nowpayments_api_key || ""}
+              onChange={(e) => setCfg({ ...cfg, nowpayments_api_key: e.target.value })}
+              placeholder={secrets.nowpayments_api_key ? "برای تغییر مقدار جدید وارد کنید" : "NOWPayments API Key"}
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">
+              IPN Secret Key {secrets.nowpayments_ipn_secret && <span className="text-emerald-400">(تنظیم شده ✓)</span>}
+            </label>
+            <input
+              type="password"
+              value={cfg.nowpayments_ipn_secret || ""}
+              onChange={(e) => setCfg({ ...cfg, nowpayments_ipn_secret: e.target.value })}
+              placeholder={secrets.nowpayments_ipn_secret ? "برای تغییر مقدار جدید وارد کنید" : "IPN Secret برای تایید خودکار"}
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cfg.nowpayments_sandbox}
+              onChange={(e) => setCfg({ ...cfg, nowpayments_sandbox: e.target.checked })}
+            />
+            حالت تستی (Sandbox)
+          </label>
+          <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[10px] font-mono text-cyan-300 dir-ltr text-left break-all">
+            IPN URL: {baseWebhook}/api/v1/sibvpn/webhook/nowpayments
+          </div>
+        </div>
+
+        {/* CoinPayments */}
+        <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-bold text-white">
+              <Coins className="w-4 h-4 text-sky-400" />
+              درگاه خودکار CoinPayments
+            </div>
+            <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cfg.coinpayments_enabled}
+                onChange={(e) => setCfg({ ...cfg, coinpayments_enabled: e.target.checked })}
+                className="accent-sky-500"
+              />
+              فعال
+            </label>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] text-slate-400 block mb-1">
+                Public Key {secrets.coinpayments_public_key && <span className="text-emerald-400">(✓)</span>}
+              </label>
+              <input
+                type="password"
+                value={cfg.coinpayments_public_key || ""}
+                onChange={(e) => setCfg({ ...cfg, coinpayments_public_key: e.target.value })}
+                placeholder="Public Key"
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-slate-400 block mb-1">
+                Private Key {secrets.coinpayments_private_key && <span className="text-emerald-400">(✓)</span>}
+              </label>
+              <input
+                type="password"
+                value={cfg.coinpayments_private_key || ""}
+                onChange={(e) => setCfg({ ...cfg, coinpayments_private_key: e.target.value })}
+                placeholder="Private Key"
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="text-[11px] text-slate-400 block mb-1">Merchant ID</label>
+              <input
+                value={cfg.coinpayments_merchant_id}
+                onChange={(e) => setCfg({ ...cfg, coinpayments_merchant_id: e.target.value })}
+                placeholder="Merchant ID"
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-slate-400 block mb-1">
+                IPN Secret {secrets.coinpayments_ipn_secret && <span className="text-emerald-400">(✓)</span>}
+              </label>
+              <input
+                type="password"
+                value={cfg.coinpayments_ipn_secret || ""}
+                onChange={(e) => setCfg({ ...cfg, coinpayments_ipn_secret: e.target.value })}
+                placeholder="IPN Secret"
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-slate-400 block mb-1">ارز پیش‌فرض</label>
+              <input
+                value={cfg.coinpayments_currency}
+                onChange={(e) => setCfg({ ...cfg, coinpayments_currency: e.target.value })}
+                placeholder="USDT.TRC20"
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+              />
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[10px] font-mono text-sky-300 dir-ltr text-left break-all">
+            IPN URL: {baseWebhook}/api/v1/sibvpn/webhook/coinpayments
+          </div>
+        </div>
+      </div>
+
+      {/* Save Button */}
+      <div className="flex justify-end">
+        <button
+          disabled={busy}
+          type="submit"
+          className="px-6 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-xs flex items-center gap-2 transition"
+        >
+          <Save className="w-4 h-4" />
+          {busy ? "در حال ذخیره..." : "ذخیره و اعمال آنی تنظیمات SibVPN"}
+        </button>
+      </div>
+
+      {/* Recent Automated Crypto Orders */}
+      <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-bold text-white">سفارش‌های خرید خودکار ارز دیجیتال ({orders.length})</h4>
+          <button
+            type="button"
+            onClick={load}
+            className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> بروزرسانی
+          </button>
+        </div>
+        {orders.length === 0 ? (
+          <p className="text-xs text-slate-500">هنوز سفارشی از درگاه ارز دیجیتال ثبت نشده است.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-right">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2 px-2">کاربر</th>
+                  <th className="py-2 px-2">پلن</th>
+                  <th className="py-2 px-2">درگاه</th>
+                  <th className="py-2 px-2">مبلغ</th>
+                  <th className="py-2 px-2">وضعیت</th>
+                  <th className="py-2 px-2">زمان</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {orders.map((o) => (
+                  <tr key={o.id}>
+                    <td className="py-2 px-2 font-mono text-white">{o.username}</td>
+                    <td className="py-2 px-2 text-slate-300">{o.group_name}</td>
+                    <td className="py-2 px-2 font-mono text-amber-300">{o.provider}</td>
+                    <td className="py-2 px-2 font-mono text-emerald-300">${o.amount_usd.toFixed(2)}</td>
+                    <td className="py-2 px-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          o.status === "paid"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : o.status === "pending"
+                            ? "bg-amber-500/20 text-amber-300"
+                            : "bg-rose-500/20 text-rose-300"
+                        }`}
+                      >
+                        {o.status}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2 font-mono text-slate-400">{o.created_at.slice(0, 16).replace("T", " ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </form>
+  );
+}

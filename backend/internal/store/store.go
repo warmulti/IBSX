@@ -50,6 +50,14 @@ type Repository interface {
 	GetBotSettings(ctx context.Context) (*models.BotSettings, error)
 	SaveBotSettings(ctx context.Context, s *models.BotSettings) error
 
+	// SibVPN App Settings & Automated Crypto Orders
+	GetSibVPNSettings(ctx context.Context) (*models.SibVPNSettings, error)
+	SaveSibVPNSettings(ctx context.Context, s *models.SibVPNSettings) error
+	CreateSibVPNOrder(ctx context.Context, o *models.SibVPNOrder) error
+	GetSibVPNOrder(ctx context.Context, id string) (*models.SibVPNOrder, error)
+	UpdateSibVPNOrder(ctx context.Context, o *models.SibVPNOrder) error
+	ListSibVPNOrders(ctx context.Context, limit int) ([]*models.SibVPNOrder, error)
+
 	// IP Pools
 	ListIPPools(ctx context.Context) ([]*models.IPPool, error)
 	GetIPPool(ctx context.Context, id string) (*models.IPPool, error)

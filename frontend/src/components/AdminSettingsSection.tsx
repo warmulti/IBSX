@@ -17,6 +17,7 @@ import {
   Eraser,
   Server,
   Bot,
+  Smartphone,
 } from "lucide-react";
 import {
   AdminUser,
@@ -25,12 +26,14 @@ import {
   IBSngRestoreReport,
   IPPool,
   RASDevice,
+  UserGroup,
   VSADef,
   XUIPanel,
 } from "@/lib/api";
 import { RASTab } from "@/components/RASTab";
 import { XUIPanelsTab } from "@/components/XUIPanelsTab";
 import { TelegramBotTab } from "@/components/TelegramBotTab";
+import { SibVPNTab } from "@/components/SibVPNTab";
 
 export function AdminsSection({
   token,
@@ -255,12 +258,13 @@ export function AdminsSection({
   );
 }
 
-export type SettingSubTab = "bot" | "xui" | "restore" | "ras" | "ippool" | "charge" | "clean";
+export type SettingSubTab = "bot" | "sibvpn" | "xui" | "restore" | "ras" | "ippool" | "charge" | "clean";
 
 interface SettingProps {
   token: string;
   subTab: SettingSubTab;
   onSubTab: (t: SettingSubTab) => void;
+  groups: UserGroup[];
   xuiPanels: XUIPanel[];
   rasList: RASDevice[];
   vendors: string[];
@@ -274,6 +278,7 @@ export function SettingsSection({
   token,
   subTab,
   onSubTab,
+  groups,
   xuiPanels,
   rasList,
   vendors,
@@ -329,6 +334,7 @@ export function SettingsSection({
       <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
         {(
           [
+            ["sibvpn", "📱 اپلیکیشن SibVPN", <Smartphone key="sv" className="w-4 h-4" />],
             ["bot", "🤖 ربات تلگرام", <Bot key="b" className="w-4 h-4" />],
             ["xui", `پنل سنایی 3X-UI (${xuiPanels.length})`, <Server key="x" className="w-4 h-4" />],
             ["restore", "Restore دیتابیس قدیمی IBSng", <Database key="r" className="w-4 h-4" />],
@@ -352,6 +358,9 @@ export function SettingsSection({
           </button>
         ))}
       </div>
+
+      {/* SIBVPN APP SETTINGS */}
+      {subTab === "sibvpn" && <SibVPNTab token={token} groups={groups} />}
 
       {/* NATIVE TELEGRAM BOT */}
       {subTab === "bot" && <TelegramBotTab token={token} />}

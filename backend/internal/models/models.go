@@ -67,6 +67,48 @@ type BotSettings struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
+// SibVPNSettings stores web-managed configuration for the SibVPN mobile app, registration,
+// optional trial (disabled by default), Card-to-Card/Telegram support, and automatic Crypto gateways.
+type SibVPNSettings struct {
+	Enabled                bool      `json:"enabled"`
+	PublicAPIURL           string    `json:"public_api_url"`
+	AllowRegistration      bool      `json:"allow_registration"`
+	TrialEnabled           bool      `json:"trial_enabled"`
+	TrialGroupID           string    `json:"trial_group_id"`
+	CardNumber             string    `json:"card_number"`
+	CardHolder             string    `json:"card_holder"`
+	SupportTelegram        string    `json:"support_telegram"`
+	USDRateToman           float64   `json:"usd_rate_toman"`
+	NowPaymentsEnabled     bool      `json:"nowpayments_enabled"`
+	NowPaymentsAPIKey      string    `json:"nowpayments_api_key,omitempty"`
+	NowPaymentsIPNSecret   string    `json:"nowpayments_ipn_secret,omitempty"`
+	NowPaymentsSandbox     bool      `json:"nowpayments_sandbox"`
+	CoinPaymentsEnabled    bool      `json:"coinpayments_enabled"`
+	CoinPaymentsPublicKey  string    `json:"coinpayments_public_key,omitempty"`
+	CoinPaymentsPrivateKey string    `json:"coinpayments_private_key,omitempty"`
+	CoinPaymentsMerchantID string    `json:"coinpayments_merchant_id"`
+	CoinPaymentsIPNSecret  string    `json:"coinpayments_ipn_secret,omitempty"`
+	CoinPaymentsCurrency   string    `json:"coinpayments_currency"`
+	UpdatedAt              time.Time `json:"updated_at"`
+}
+
+// SibVPNOrder tracks an automated NOWPayments / CoinPayments subscription order.
+type SibVPNOrder struct {
+	ID          string     `json:"id"`
+	UserID      string     `json:"user_id"`
+	Username    string     `json:"username"`
+	GroupID     string     `json:"group_id"`
+	GroupName   string     `json:"group_name"`
+	AmountToman float64    `json:"amount_toman"`
+	AmountUSD   float64    `json:"amount_usd"`
+	Provider    string     `json:"provider"` // nowpayments | coinpayments
+	ExternalID  string     `json:"external_id"`
+	PayURL      string     `json:"pay_url"`
+	Status      string     `json:"status"` // pending | paid | failed | expired
+	CreatedAt   time.Time  `json:"created_at"`
+	PaidAt      *time.Time `json:"paid_at,omitempty"`
+}
+
 // VSADictionaryEntry defines a custom or built-in RADIUS Vendor-Specific Attribute.
 type VSADictionaryEntry struct {
 	ID          string    `json:"id"`

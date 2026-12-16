@@ -386,6 +386,7 @@ export default function HomePage() {
             token={token}
             subTab={settingSub}
             onSubTab={setSettingSub}
+            groups={groups}
             xuiPanels={xuiPanels}
             rasList={rasList}
             vendors={vendors}

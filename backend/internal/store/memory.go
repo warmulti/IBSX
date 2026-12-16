@@ -17,9 +17,11 @@ type MemoryStore struct {
 	mu        sync.RWMutex
 	admins    map[string]*models.Admin
 	ras       map[string]*models.RASDevice
-	xuiPanels map[string]*models.XUIPanel
-	botCfg    *models.BotSettings
-	vsas      map[string]*models.VSADictionaryEntry
+	xuiPanels    map[string]*models.XUIPanel
+	botCfg       *models.BotSettings
+	sibvpnCfg    *models.SibVPNSettings
+	sibvpnOrders map[string]*models.SibVPNOrder
+	vsas         map[string]*models.VSADictionaryEntry
 	pools     map[string]*models.IPPool
 	plans     map[string]*models.ChargePlan
 	groups    map[string]*models.UserGroup
@@ -48,7 +50,15 @@ func NewMemoryStore(defaultAdminUser, defaultAdminPass string) *MemoryStore {
 			PasswordLength: 6,
 			LastStatus:     "stopped",
 		},
-		vsas: make(map[string]*models.VSADictionaryEntry),
+		sibvpnCfg: &models.SibVPNSettings{
+			Enabled:              false,
+			AllowRegistration:    true,
+			TrialEnabled:         false,
+			USDRateToman:         65000,
+			CoinPaymentsCurrency: "USDT.TRC20",
+		},
+		sibvpnOrders: make(map[string]*models.SibVPNOrder),
+		vsas:         make(map[string]*models.VSADictionaryEntry),
 		pools:    make(map[string]*models.IPPool),
 		plans:    make(map[string]*models.ChargePlan),
 		groups:   make(map[string]*models.UserGroup),
@@ -519,6 +529,106 @@ func (s *MemoryStore) SaveBotSettings(_ context.Context, cfg *models.BotSettings
 	cp := *cfg
 	s.botCfg = &cp
 	return nil
+}
+
+// --- SibVPN App Settings & Automated Crypto Orders ---
+func (s *MemoryStore) GetSibVPNSettings(_ context.Context) (*models.SibVPNSettings, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cp := *s.sibvpnCfg
+	return &cp, nil
+}
+
+func (s *MemoryStore) SaveSibVPNSettings(_ context.Context, cfg *models.SibVPNSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cfg.USDRateToman <= 0 {
+		cfg.USDRateToman = 65000
+	}
+	if strings.TrimSpace(cfg.CoinPaymentsCurrency) == "" {
+		cfg.CoinPaymentsCurrency = "USDT.TRC20"
+	}
+	if s.sibvpnCfg != nil {
+		if cfg.NowPaymentsAPIKey == "" {
+			cfg.NowPaymentsAPIKey = s.sibvpnCfg.NowPaymentsAPIKey
+		}
+		if cfg.NowPaymentsIPNSecret == "" {
+			cfg.NowPaymentsIPNSecret = s.sibvpnCfg.NowPaymentsIPNSecret
+		}
+		if cfg.CoinPaymentsPublicKey == "" {
+			cfg.CoinPaymentsPublicKey = s.sibvpnCfg.CoinPaymentsPublicKey
+		}
+		if cfg.CoinPaymentsPrivateKey == "" {
+			cfg.CoinPaymentsPrivateKey = s.sibvpnCfg.CoinPaymentsPrivateKey
+		}
+		if cfg.CoinPaymentsIPNSecret == "" {
+			cfg.CoinPaymentsIPNSecret = s.sibvpnCfg.CoinPaymentsIPNSecret
+		}
+	}
+	cfg.UpdatedAt = time.Now()
+	cp := *cfg
+	s.sibvpnCfg = &cp
+	return nil
+}
+
+func (s *MemoryStore) CreateSibVPNOrder(_ context.Context, o *models.SibVPNOrder) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if o.ID == "" {
+		o.ID = uuid.NewString()
+	}
+	if o.Status == "" {
+		o.Status = "pending"
+	}
+	if o.CreatedAt.IsZero() {
+		o.CreatedAt = time.Now()
+	}
+	cp := *o
+	s.sibvpnOrders[o.ID] = &cp
+	return nil
+}
+
+func (s *MemoryStore) GetSibVPNOrder(_ context.Context, id string) (*models.SibVPNOrder, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	o, ok := s.sibvpnOrders[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *o
+	return &cp, nil
+}
+
+func (s *MemoryStore) UpdateSibVPNOrder(_ context.Context, o *models.SibVPNOrder) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex, ok := s.sibvpnOrders[o.ID]
+	if !ok {
+		return ErrNotFound
+	}
+	ex.ExternalID = o.ExternalID
+	ex.PayURL = o.PayURL
+	ex.Status = o.Status
+	ex.PaidAt = o.PaidAt
+	return nil
+}
+
+func (s *MemoryStore) ListSibVPNOrders(_ context.Context, limit int) ([]*models.SibVPNOrder, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 {
+		limit = 100
+	}
+	out := make([]*models.SibVPNOrder, 0, len(s.sibvpnOrders))
+	for _, o := range s.sibvpnOrders {
+		cp := *o
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // --- IP Pools ---
