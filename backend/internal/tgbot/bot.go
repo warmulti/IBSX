@@ -67,6 +67,30 @@ func (m *Manager) Status() map[string]any {
 	}
 }
 
+// NotifyAdmins pushes an HTML message to all configured admin Telegram chat IDs (used for SibVPN payment receipts).
+func (m *Manager) NotifyAdmins(ctx context.Context, htmlText string) error {
+	if m == nil || m.Store == nil {
+		return nil
+	}
+	cfg, err := m.Store.GetBotSettings(ctx)
+	if err != nil || !cfg.Enabled || strings.TrimSpace(cfg.BotToken) == "" || len(cfg.AdminChatIDs) == 0 {
+		return nil
+	}
+	client := buildHTTPClient(cfg.ProxyURL, 10*time.Second)
+	var firstErr error
+	for _, chatID := range cfg.AdminChatIDs {
+		_, err := callTG(ctx, client, cfg, "sendMessage", map[string]any{
+			"chat_id":    chatID,
+			"text":       htmlText,
+			"parse_mode": "HTML",
+		})
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
 // Reload stops any active polling loop and restarts using the latest DB BotSettings.
 func (m *Manager) Reload(ctx context.Context) error {
 	cfg, err := m.Store.GetBotSettings(ctx)

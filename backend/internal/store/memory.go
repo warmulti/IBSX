@@ -151,7 +151,7 @@ func (s *MemoryStore) seedDefaults(adminUser, adminPass string) {
 		g.IPPoolID = &poolID
 		g.OwnerAdminID = &adminID
 		g.InterimIntervalSec = 60
-		g.AllowedProtocols = []string{"l2tp", "pptp", "sstp", "openvpn", "ocserv", "wireguard"}
+		g.AllowedProtocols = []string{"l2tp", "pptp", "sstp", "openvpn", "ocserv", "wireguard", "vless", "vmess", "reality"}
 		g.Attributes = map[string]string{}
 		g.CreatedAt, g.UpdatedAt = now, now
 		s.groups[g.ID] = &g

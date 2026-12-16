@@ -7,6 +7,17 @@ import (
 	"time"
 )
 
+// SibVPNAppConfig configures the optional SibVPN mobile client API module.
+type SibVPNAppConfig struct {
+	Enabled         bool
+	CardNumber      string
+	CardHolder      string
+	CryptoUSDTTRC20 string
+	CryptoTON       string
+	CryptoTRX       string
+	SupportTelegram string
+}
+
 type Config struct {
 	StorageMode            string // "postgres" or "memory"
 	DatabaseURL            string
@@ -21,6 +32,7 @@ type Config struct {
 	DefaultAdminUser       string
 	DefaultAdminPass       string
 	CORSOrigins            []string
+	SibVPN                 SibVPNAppConfig
 }
 
 func Load() Config {
@@ -50,6 +62,15 @@ func Load() Config {
 		DefaultAdminUser:       envStr("DEFAULT_ADMIN_USER", "admin"),
 		DefaultAdminPass:       envStr("DEFAULT_ADMIN_PASS", "admin123"),
 		CORSOrigins:            origins,
+		SibVPN: SibVPNAppConfig{
+			Enabled:         envBool("ENABLE_SIBVPN_API", false),
+			CardNumber:      envStr("SIBVPN_CARD_NUMBER", ""),
+			CardHolder:      envStr("SIBVPN_CARD_HOLDER", ""),
+			CryptoUSDTTRC20: envStr("SIBVPN_CRYPTO_USDT_TRC20", ""),
+			CryptoTON:       envStr("SIBVPN_CRYPTO_TON", ""),
+			CryptoTRX:       envStr("SIBVPN_CRYPTO_TRX", ""),
+			SupportTelegram: envStr("SIBVPN_SUPPORT_TELEGRAM", ""),
+		},
 	}
 }
 
@@ -67,4 +88,16 @@ func envInt(key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }

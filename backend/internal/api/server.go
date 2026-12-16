@@ -13,6 +13,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/ibs-next/backend/internal/billing"
+	"github.com/ibs-next/backend/internal/config"
 	"github.com/ibs-next/backend/internal/ibsngimport"
 	"github.com/ibs-next/backend/internal/models"
 	"github.com/ibs-next/backend/internal/radius/dict"
@@ -32,6 +33,7 @@ type Server struct {
 	Bot         *tgbot.Manager
 	JWTSecret   []byte
 	CORSOrigins []string
+	SibVPN      config.SibVPNAppConfig
 
 	sseMu      sync.RWMutex
 	sseClients map[chan string]struct{}
@@ -94,6 +96,18 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "ibs-next", "time": time.Now()})
 	})
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+
+	// Optional SibVPN Mobile Client App API (enabled only when ENABLE_SIBVPN_API=true)
+	if s.SibVPN.Enabled {
+		mux.HandleFunc("POST /api/v1/client/login", s.handleClientLogin)
+		mux.HandleFunc("GET /api/v1/client/profile", s.subscriberAuthMiddleware(s.handleClientProfile))
+		mux.HandleFunc("GET /api/v1/client/sub", s.subscriberAuthMiddleware(s.handleClientSubscription))
+		mux.HandleFunc("POST /api/v1/sibvpn/login", s.handleClientLogin)
+		mux.HandleFunc("GET /api/v1/sibvpn/profile", s.subscriberAuthMiddleware(s.handleClientProfile))
+		mux.HandleFunc("GET /api/v1/sibvpn/sub", s.subscriberAuthMiddleware(s.handleClientSubscription))
+		mux.HandleFunc("GET /api/v1/sibvpn/plans", s.subscriberAuthMiddleware(s.handleClientPlans))
+		mux.HandleFunc("POST /api/v1/sibvpn/payment-receipt", s.subscriberAuthMiddleware(s.handleClientPaymentReceipt))
+	}
 
 	authed := func(h http.HandlerFunc) http.HandlerFunc {
 		return s.authMiddleware(h)

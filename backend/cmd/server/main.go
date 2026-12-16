@@ -91,6 +91,12 @@ func main() {
 
 	// 6. Start REST API + SSE Server
 	apiServer := api.NewServer(repo, engine, rasMgr, dictReg, xuiMgr, botMgr, cfg.JWTSecret, cfg.CORSOrigins)
+	apiServer.SibVPN = cfg.SibVPN
+	if cfg.SibVPN.Enabled {
+		log.Printf("[SIBVPN] Optional SibVPN Client App API is ENABLED (/api/v1/sibvpn/*)")
+	} else {
+		log.Printf("[SIBVPN] Optional SibVPN Client App API is disabled (set ENABLE_SIBVPN_API=true to enable)")
+	}
 	httpSrv := &http.Server{
 		Addr:              cfg.APIListenAddr,
 		Handler:           apiServer.Handler(),
