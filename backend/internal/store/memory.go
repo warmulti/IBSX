@@ -21,6 +21,7 @@ type MemoryStore struct {
 	botCfg       *models.BotSettings
 	sibvpnCfg    *models.SibVPNSettings
 	sibvpnOrders map[string]*models.SibVPNOrder
+	sibvpnOvpns  map[string]*models.SibVPNOvpnProfile
 	vsas         map[string]*models.VSADictionaryEntry
 	pools     map[string]*models.IPPool
 	plans     map[string]*models.ChargePlan
@@ -58,6 +59,7 @@ func NewMemoryStore(defaultAdminUser, defaultAdminPass string) *MemoryStore {
 			CoinPaymentsCurrency: "USDT.TRC20",
 		},
 		sibvpnOrders: make(map[string]*models.SibVPNOrder),
+		sibvpnOvpns:  make(map[string]*models.SibVPNOvpnProfile),
 		vsas:         make(map[string]*models.VSADictionaryEntry),
 		pools:    make(map[string]*models.IPPool),
 		plans:    make(map[string]*models.ChargePlan),
@@ -629,6 +631,50 @@ func (s *MemoryStore) ListSibVPNOrders(_ context.Context, limit int) ([]*models.
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// --- SibVPN OpenVPN (.ovpn) Server Profiles ---
+func (s *MemoryStore) ListSibVPNOvpnProfiles(_ context.Context) ([]*models.SibVPNOvpnProfile, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*models.SibVPNOvpnProfile, 0, len(s.sibvpnOvpns))
+	for _, p := range s.sibvpnOvpns {
+		cp := *p
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *MemoryStore) CreateSibVPNOvpnProfile(_ context.Context, p *models.SibVPNOvpnProfile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.ID == "" {
+		p.ID = uuid.NewString()
+	}
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = time.Now()
+	}
+	cp := *p
+	s.sibvpnOvpns[p.ID] = &cp
+	return nil
+}
+
+func (s *MemoryStore) SetSibVPNOvpnProfileActive(_ context.Context, id string, active bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.sibvpnOvpns[id]; ok {
+		p.IsActive = active
+		return nil
+	}
+	return ErrNotFound
+}
+
+func (s *MemoryStore) DeleteSibVPNOvpnProfile(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sibvpnOvpns, id)
+	return nil
 }
 
 // --- IP Pools ---

@@ -219,3 +219,14 @@ func TestClientLoginAndMultiProtocolProfile(t *testing.T) {
 		t.Fatalf("expected subscriber token to be rejected (401) on admin route, got %d", adminRec.Code)
 	}
 }
+
+func TestParseOvpnMetadataAndDelivery(t *testing.T) {
+	host, port, tr := parseOvpnMetadata("client\ndev tun\nproto tcp-client\nremote mq.sibvpn.com 1194\n<ca>\nCERT\n</ca>")
+	if host != "mq.sibvpn.com" || port != 1194 || tr != "tcp" {
+		t.Fatalf("unexpected TCP ovpn parse: host=%s port=%d tr=%s", host, port, tr)
+	}
+	host2, port2, tr2 := parseOvpnMetadata("client\ndev tun\nproto udp-client\nremote mq.sibvpn.com 1194\n")
+	if host2 != "mq.sibvpn.com" || port2 != 1194 || tr2 != "udp" {
+		t.Fatalf("unexpected UDP ovpn parse: host=%s port=%d tr=%s", host2, port2, tr2)
+	}
+}

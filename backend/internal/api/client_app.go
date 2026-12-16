@@ -289,6 +289,128 @@ func (s *Server) handleAdminListSibVPNOrders(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, orders)
 }
 
+func (s *Server) handleAdminListOvpnProfiles(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Store.ListSibVPNOvpnProfiles(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if list == nil {
+		list = []*models.SibVPNOvpnProfile{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleAdminCreateOvpnProfile(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name       string `json:"name"`
+		Location   string `json:"location"`
+		ConfigText string `json:"config_text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	cfgText := strings.TrimSpace(body.ConfigText)
+	if cfgText == "" {
+		writeErr(w, http.StatusBadRequest, "محتوای فایل .ovpn الزامی است")
+		return
+	}
+	host, port, transport := parseOvpnMetadata(cfgText)
+	if host == "" {
+		writeErr(w, http.StatusBadRequest, "خط remote (آدرس سرور) در فایل .ovpn یافت نشد")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		name = fmt.Sprintf("%s • OpenVPN %s", host, strings.ToUpper(transport))
+	}
+
+	prof := &models.SibVPNOvpnProfile{
+		ID:         uuid.NewString(),
+		Name:       name,
+		Location:   strings.TrimSpace(body.Location),
+		Host:       host,
+		Port:       port,
+		Transport:  transport,
+		ConfigText: cfgText,
+		IsActive:   true,
+		CreatedAt:  time.Now(),
+	}
+	if err := s.Store.CreateSibVPNOvpnProfile(r.Context(), prof); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "create_sibvpn_ovpn", "sibvpn_ovpn", prof.Name, map[string]string{
+		"host":      prof.Host,
+		"port":      strconv.Itoa(prof.Port),
+		"transport": prof.Transport,
+	})
+	writeJSON(w, http.StatusCreated, prof)
+}
+
+func (s *Server) handleAdminToggleOvpnProfile(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IsActive bool `json:"is_active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := s.Store.SetSibVPNOvpnProfileActive(r.Context(), id, body.IsActive); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "is_active": body.IsActive})
+}
+
+func (s *Server) handleAdminDeleteOvpnProfile(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := s.Store.DeleteSibVPNOvpnProfile(r.Context(), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "delete_sibvpn_ovpn", "sibvpn_ovpn", id, nil)
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func parseOvpnMetadata(cfg string) (host string, port int, transport string) {
+	port = 1194
+	transport = "udp"
+	for _, rawLine := range strings.Split(cfg, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch strings.ToLower(fields[0]) {
+		case "remote":
+			if len(fields) >= 2 && host == "" {
+				host = fields[1]
+			}
+			if len(fields) >= 3 {
+				if p, err := strconv.Atoi(fields[2]); err == nil && p > 0 {
+					port = p
+				}
+			}
+		case "proto":
+			if len(fields) >= 2 {
+				p := strings.ToLower(fields[1])
+				if strings.HasPrefix(p, "tcp") {
+					transport = "tcp"
+				} else if strings.HasPrefix(p, "udp") {
+					transport = "udp"
+				}
+			}
+		}
+	}
+	return host, port, transport
+}
+
 // --- Public / Subscriber Endpoints ---
 
 func (s *Server) handleClientPublicConfig(w http.ResponseWriter, r *http.Request) {
@@ -1046,6 +1168,31 @@ func (s *Server) buildClientProfile(ctx context.Context, u *models.User) (*Clien
 			})
 		}
 
+		// Uploaded OpenVPN (.ovpn) server profiles (managed live from IBSx Web Admin Panel)
+		uploadedOvpnHosts := make(map[string]bool)
+		if isProtoAllowed("openvpn") {
+			if ovpnList, err := s.Store.ListSibVPNOvpnProfiles(ctx); err == nil {
+				for _, op := range ovpnList {
+					if !op.IsActive {
+						continue
+					}
+					uploadedOvpnHosts[strings.ToLower(strings.TrimSpace(op.Host))] = true
+					servers = append(servers, ClientVPNNode{
+						ID:         "ovpn-" + op.ID,
+						Name:       op.Name,
+						Protocol:   "openvpn",
+						Host:       op.Host,
+						Port:       op.Port,
+						Location:   op.Location,
+						Username:   u.Username,
+						Password:   u.PasswordPlain,
+						ConfigText: op.ConfigText,
+						Transport:  op.Transport,
+					})
+				}
+			}
+		}
+
 		allowedRAS := make(map[string]bool)
 		rasIDs := u.AllowedRASIDs
 		if len(rasIDs) == 0 && grp != nil {
@@ -1066,7 +1213,7 @@ func (s *Server) buildClientProfile(ctx context.Context, u *models.User) (*Clien
 			if len(allowedRAS) > 0 && !allowedRAS[dev.ID] {
 				continue
 			}
-			nodes, modified := s.buildNodesForRAS(ctx, dev, u, isProtoAllowed)
+			nodes, modified := s.buildNodesForRAS(ctx, dev, u, isProtoAllowed, uploadedOvpnHosts)
 			if modified {
 				userDirty = true
 			}
@@ -1185,7 +1332,7 @@ func parseShareLinkNode(id, fallbackName, rawURI string) ClientVPNNode {
 	return node
 }
 
-func (s *Server) buildNodesForRAS(ctx context.Context, dev *models.RASDevice, u *models.User, isProtoAllowed func(string) bool) ([]ClientVPNNode, bool) {
+func (s *Server) buildNodesForRAS(ctx context.Context, dev *models.RASDevice, u *models.User, isProtoAllowed func(string) bool, uploadedOvpnHosts map[string]bool) ([]ClientVPNNode, bool) {
 	attrs := dev.CustomAttributes
 	if attrs == nil {
 		attrs = map[string]string{}
@@ -1257,6 +1404,10 @@ func (s *Server) buildNodesForRAS(ctx context.Context, dev *models.RASDevice, u 
 				Transport: "tcp+gre",
 			})
 		case "openvpn", "ovpn":
+			// Skip generic fallback OpenVPN node when real .ovpn profile(s) were uploaded in Web Panel for this host
+			if uploadedOvpnHosts[strings.ToLower(host)] && strings.TrimSpace(attrs["openvpn_config"]) == "" {
+				continue
+			}
 			port := parsePortAttr(attrs["openvpn_port"], 1194)
 			tr := strings.ToLower(strings.TrimSpace(attrs["openvpn_proto"]))
 			if tr == "" {

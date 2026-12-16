@@ -6,10 +6,14 @@ import {
   CheckCircle2,
   CreditCard,
   Coins,
+  FileCode2,
+  Plus,
   Power,
   RefreshCw,
   Save,
   Smartphone,
+  Trash2,
+  Upload,
   UserPlus,
 } from "lucide-react";
 import { apiFetch, UserGroup } from "@/lib/api";
@@ -49,6 +53,18 @@ interface SibVPNOrder {
   paid_at?: string;
 }
 
+interface OvpnProfile {
+  id: string;
+  name: string;
+  location: string;
+  host: string;
+  port: number;
+  transport: string;
+  config_text: string;
+  is_active: boolean;
+  created_at: string;
+}
+
 export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[] }) {
   const [cfg, setCfg] = useState<SibVPNSettings>({
     enabled: false,
@@ -73,17 +89,23 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
   });
   const [secrets, setSecrets] = useState<Record<string, boolean>>({});
   const [orders, setOrders] = useState<SibVPNOrder[]>([]);
+  const [ovpnList, setOvpnList] = useState<OvpnProfile[]>([]);
+  const [ovpnName, setOvpnName] = useState("");
+  const [ovpnLocation, setOvpnLocation] = useState("");
+  const [ovpnText, setOvpnText] = useState("");
+  const [ovpnBusy, setOvpnBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [res, ord] = await Promise.all([
+      const [res, ord, ovpns] = await Promise.all([
         apiFetch<{ settings: SibVPNSettings; secrets_configured: Record<string, boolean> }>(
           "/api/v1/sibvpn/admin/settings",
           token
         ),
         apiFetch<SibVPNOrder[]>("/api/v1/sibvpn/admin/orders?limit=50", token).catch(() => []),
+        apiFetch<OvpnProfile[]>("/api/v1/sibvpn/admin/ovpn", token).catch(() => []),
       ]);
       if (res.settings) {
         setCfg((prev) => ({
@@ -98,10 +120,71 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
       }
       if (res.secrets_configured) setSecrets(res.secrets_configured);
       setOrders(ord || []);
+      setOvpnList(ovpns || []);
     } catch {
       // ignore
     }
   }, [token]);
+
+  async function handleOvpnFilePick(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const text = await f.text();
+    setOvpnText(text);
+    if (!ovpnName.trim()) {
+      setOvpnName(f.name.replace(/\.ovpn$/i, ""));
+    }
+    e.target.value = "";
+  }
+
+  async function handleAddOvpn() {
+    if (!ovpnText.trim()) {
+      setMsg({ ok: false, text: "لطفاً فایل .ovpn را انتخاب یا متن کانفیگ را وارد کنید." });
+      return;
+    }
+    setOvpnBusy(true);
+    setMsg(null);
+    try {
+      await apiFetch("/api/v1/sibvpn/admin/ovpn", token, {
+        method: "POST",
+        body: JSON.stringify({
+          name: ovpnName.trim(),
+          location: ovpnLocation.trim(),
+          config_text: ovpnText,
+        }),
+      });
+      setOvpnName("");
+      setOvpnLocation("");
+      setOvpnText("");
+      setMsg({ ok: true, text: "فایل سرور OpenVPN با موفقیت اضافه شد و در اپ SibVPN فعال است." });
+      await load();
+    } catch (err: unknown) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : "خطا در افزودن فایل OpenVPN" });
+    } finally {
+      setOvpnBusy(false);
+    }
+  }
+
+  async function handleToggleOvpn(p: OvpnProfile) {
+    try {
+      await apiFetch(`/api/v1/sibvpn/admin/ovpn/${p.id}/toggle`, token, {
+        method: "PUT",
+        body: JSON.stringify({ is_active: !p.is_active }),
+      });
+      await load();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleDeleteOvpn(id: string) {
+    try {
+      await apiFetch(`/api/v1/sibvpn/admin/ovpn/${id}`, token, { method: "DELETE" });
+      await load();
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     load();
@@ -424,6 +507,122 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
           <Save className="w-4 h-4" />
           {busy ? "در حال ذخیره..." : "ذخیره و اعمال آنی تنظیمات SibVPN"}
         </button>
+      </div>
+
+      {/* OpenVPN (.ovpn) Server Profiles Manager */}
+      <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <FileCode2 className="w-4 h-4 text-orange-400" />
+            مدیریت فایل‌های سرور OpenVPN (.ovpn) — ({ovpnList.length} فایل)
+          </div>
+          <label className="px-3.5 py-2 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/40 text-orange-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition">
+            <Upload className="w-3.5 h-3.5" />
+            انتخاب فایل .ovpn از سیستم
+            <input type="file" accept=".ovpn,.conf,.txt" onChange={handleOvpnFilePick} className="hidden" />
+          </label>
+        </div>
+
+        <p className="text-[11px] text-slate-400">
+          فایل‌های <code className="text-orange-300">.ovpn</code> (TCP یا UDP همراه با گواهی <code className="text-orange-300">&lt;ca&gt;</code>) را اینجا آپلود کنید تا به‌صورت خودکار با نام کاربری و رمز RADIUS هر کاربر در اپلیکیشن SibVPN نمایش داده شوند.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">نام نمایشی سرور (اختیاری)</label>
+            <input
+              value={ovpnName}
+              onChange={(e) => setOvpnName(e.target.value)}
+              placeholder="مثلاً: Germany • OpenVPN TCP"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">لوکیشن / کشور (اختیاری)</label>
+            <input
+              value={ovpnLocation}
+              onChange={(e) => setOvpnLocation(e.target.value)}
+              placeholder="مثلاً: Germany / Iran"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="text-[11px] text-slate-400 block mb-1">محتوای فایل .ovpn (با آپلود خودکار پر می‌شود یا می‌توانید دستی پیست کنید)</label>
+          <textarea
+            rows={5}
+            value={ovpnText}
+            onChange={(e) => setOvpnText(e.target.value)}
+            placeholder={"client\ndev tun\nproto tcp-client\nremote mq.sibvpn.com 1194\n..."}
+            className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-[11px] font-mono dir-ltr text-left text-slate-200"
+          />
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={ovpnBusy || !ovpnText.trim()}
+            onClick={handleAddOvpn}
+            className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition"
+          >
+            <Plus className="w-4 h-4" />
+            {ovpnBusy ? "در حال ثبت..." : "افزودن سرور OpenVPN"}
+          </button>
+        </div>
+
+        {ovpnList.length > 0 && (
+          <div className="overflow-x-auto pt-2 border-t border-slate-800">
+            <table className="w-full text-xs text-right">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2 px-2">نام سرور</th>
+                  <th className="py-2 px-2">آدرس و پورت</th>
+                  <th className="py-2 px-2">پروتکل</th>
+                  <th className="py-2 px-2">وضعیت</th>
+                  <th className="py-2 px-2">عملیات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {ovpnList.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-2 px-2 font-bold text-white">
+                      {p.name}
+                      {p.location && <span className="text-[10px] text-slate-400 mr-1.5">({p.location})</span>}
+                    </td>
+                    <td className="py-2 px-2 font-mono text-slate-300 dir-ltr text-left">
+                      {p.host}:{p.port}
+                    </td>
+                    <td className="py-2 px-2">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${p.transport === "tcp" ? "bg-sky-500/20 text-sky-300" : "bg-orange-500/20 text-orange-300"}`}>
+                        {p.transport.toUpperCase()}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleOvpn(p)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${p.is_active ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"}`}
+                      >
+                        {p.is_active ? "فعال" : "غیرفعال"}
+                      </button>
+                    </td>
+                    <td className="py-2 px-2">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteOvpn(p.id)}
+                        className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-400"
+                        title="حذف"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Recent Automated Crypto Orders */}

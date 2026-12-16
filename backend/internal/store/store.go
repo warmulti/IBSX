@@ -58,6 +58,12 @@ type Repository interface {
 	UpdateSibVPNOrder(ctx context.Context, o *models.SibVPNOrder) error
 	ListSibVPNOrders(ctx context.Context, limit int) ([]*models.SibVPNOrder, error)
 
+	// SibVPN OpenVPN (.ovpn) Server Profiles
+	ListSibVPNOvpnProfiles(ctx context.Context) ([]*models.SibVPNOvpnProfile, error)
+	CreateSibVPNOvpnProfile(ctx context.Context, p *models.SibVPNOvpnProfile) error
+	SetSibVPNOvpnProfileActive(ctx context.Context, id string, active bool) error
+	DeleteSibVPNOvpnProfile(ctx context.Context, id string) error
+
 	// IP Pools
 	ListIPPools(ctx context.Context) ([]*models.IPPool, error)
 	GetIPPool(ctx context.Context, id string) (*models.IPPool, error)

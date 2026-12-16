@@ -218,10 +218,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/bot/settings", adminOnly(s.handleSaveBotSettings))
 	mux.HandleFunc("POST /api/v1/bot/test", adminOnly(s.handleTestBotSettings))
 
-	// Admin Web UI endpoints for managing SibVPN App Settings & Automated Crypto Orders (zero .env edits)
+	// Admin Web UI endpoints for managing SibVPN App Settings, OpenVPN Profiles & Automated Crypto Orders (zero .env edits)
 	mux.HandleFunc("GET /api/v1/sibvpn/admin/settings", adminOnly(s.handleAdminGetSibVPNSettings))
 	mux.HandleFunc("PUT /api/v1/sibvpn/admin/settings", adminOnly(s.handleAdminSaveSibVPNSettings))
 	mux.HandleFunc("GET /api/v1/sibvpn/admin/orders", adminOnly(s.handleAdminListSibVPNOrders))
+	mux.HandleFunc("GET /api/v1/sibvpn/admin/ovpn", adminOnly(s.handleAdminListOvpnProfiles))
+	mux.HandleFunc("POST /api/v1/sibvpn/admin/ovpn", adminOnly(s.handleAdminCreateOvpnProfile))
+	mux.HandleFunc("PUT /api/v1/sibvpn/admin/ovpn/{id}/toggle", adminOnly(s.handleAdminToggleOvpnProfile))
+	mux.HandleFunc("DELETE /api/v1/sibvpn/admin/ovpn/{id}", adminOnly(s.handleAdminDeleteOvpnProfile))
 
 	return s.corsMiddleware(mux)
 }

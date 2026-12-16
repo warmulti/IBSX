@@ -667,6 +667,50 @@ func (s *PostgresStore) ListSibVPNOrders(ctx context.Context, limit int) ([]*mod
 	return out, nil
 }
 
+// --- SibVPN OpenVPN (.ovpn) Server Profiles ---
+func (s *PostgresStore) ListSibVPNOvpnProfiles(ctx context.Context) ([]*models.SibVPNOvpnProfile, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, location, host, port, transport, config_text, is_active, created_at
+		FROM sibvpn_ovpn_profiles ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*models.SibVPNOvpnProfile
+	for rows.Next() {
+		var p models.SibVPNOvpnProfile
+		if err := rows.Scan(&p.ID, &p.Name, &p.Location, &p.Host, &p.Port, &p.Transport, &p.ConfigText, &p.IsActive, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &p)
+	}
+	return out, nil
+}
+
+func (s *PostgresStore) CreateSibVPNOvpnProfile(ctx context.Context, p *models.SibVPNOvpnProfile) error {
+	if p.ID == "" {
+		p.ID = uuid.NewString()
+	}
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = time.Now()
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO sibvpn_ovpn_profiles (id, name, location, host, port, transport, config_text, is_active, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		p.ID, p.Name, p.Location, p.Host, p.Port, p.Transport, p.ConfigText, p.IsActive, p.CreatedAt)
+	return err
+}
+
+func (s *PostgresStore) SetSibVPNOvpnProfileActive(ctx context.Context, id string, active bool) error {
+	_, err := s.pool.Exec(ctx, `UPDATE sibvpn_ovpn_profiles SET is_active=$2 WHERE id=$1`, id, active)
+	return err
+}
+
+func (s *PostgresStore) DeleteSibVPNOvpnProfile(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM sibvpn_ovpn_profiles WHERE id=$1`, id)
+	return err
+}
+
 // --- IP Pools ---
 func (s *PostgresStore) ListIPPools(ctx context.Context) ([]*models.IPPool, error) {
 	rows, err := s.pool.Query(ctx, `

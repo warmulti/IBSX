@@ -109,6 +109,20 @@ type SibVPNOrder struct {
 	PaidAt      *time.Time `json:"paid_at,omitempty"`
 }
 
+// SibVPNOvpnProfile stores an admin-uploaded OpenVPN (.ovpn) server template (TCP/UDP + CA cert)
+// automatically distributed to active SibVPN subscribers with their personal RADIUS credentials.
+type SibVPNOvpnProfile struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Location   string    `json:"location"`
+	Host       string    `json:"host"`
+	Port       int       `json:"port"`
+	Transport  string    `json:"transport"` // tcp | udp
+	ConfigText string    `json:"config_text"`
+	IsActive   bool      `json:"is_active"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
 // VSADictionaryEntry defines a custom or built-in RADIUS Vendor-Specific Attribute.
 type VSADictionaryEntry struct {
 	ID          string    `json:"id"`
