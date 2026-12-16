@@ -136,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/users", authed(s.handleListUsers))
 	mux.HandleFunc("POST /api/v1/users", authed(s.handleCreateUser))
 	mux.HandleFunc("POST /api/v1/users/batch", authed(s.handleBatchCreateUsers))
+	mux.HandleFunc("POST /api/v1/users/import", authed(s.handleImportUsers))
 	mux.HandleFunc("POST /api/v1/users/bulk-delete", authed(s.handleBulkDeleteUsers))
 	mux.HandleFunc("POST /api/v1/users/preview-pattern", authed(s.handlePreviewAccountPattern))
 	mux.HandleFunc("GET /api/v1/users/lookup/{username}", authed(s.handleUserInfoByUsername))

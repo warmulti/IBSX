@@ -35,6 +35,7 @@ import {
   XUIPanel,
 } from "@/lib/api";
 import { AccountCreatorPanel, AccountPatternForm, generateOnePreview } from "@/components/AccountCreatorPanel";
+import { UserImportPanel } from "@/components/UserImportPanel";
 
 export type UserSubTab = "info" | "search" | "add" | "saves";
 
@@ -78,8 +79,8 @@ export function UsersSection({
     auth_logs: AuthLog[];
   } | null>(null);
 
-  // Add User (Account Creator Pattern vs Manual Single)
-  const [addMode, setAddMode] = useState<"creator" | "manual">("creator");
+  // Add User (Account Creator Pattern vs Manual Single vs TXT/CSV Import)
+  const [addMode, setAddMode] = useState<"creator" | "manual" | "import">("creator");
   const [singleForm, setSingleForm] = useState({
     username: "",
     password_plain: "",
@@ -919,6 +920,13 @@ export function UsersSection({
               <Plus className="w-4 h-4" />
               ساخت دستی تکی با تنظیمات پیشرفته (Static IP / MAC / حجم سفارشی)
             </button>
+            <button
+              onClick={() => setAddMode("import")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${addMode === "import" ? "bg-emerald-500 text-slate-950" : "bg-slate-900 border border-slate-800 text-slate-300"}`}
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              ورود گروهی از فایل TXT / CSV (مشابه IBSng)
+            </button>
           </div>
 
           {addMode === "creator" ? (
@@ -927,6 +935,12 @@ export function UsersSection({
               groups={groups}
               resellerDiscount={resellerDiscount}
               onCreated={onRefresh}
+            />
+          ) : addMode === "import" ? (
+            <UserImportPanel
+              token={token}
+              groups={groups}
+              onImported={onRefresh}
             />
           ) : (
             <form onSubmit={handleCreateSingle} className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-3">
