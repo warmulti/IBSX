@@ -174,9 +174,7 @@ export default function HomePage() {
       <main className="min-h-screen flex items-center justify-center p-4 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-cyan-950/40 via-[#090d16] to-[#090d16]">
         <form onSubmit={handleLogin} className="w-full max-w-md p-8 rounded-3xl bg-slate-900/80 border border-slate-800 shadow-2xl space-y-6">
           <div className="text-center space-y-2">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-400">
-              <Shield className="w-7 h-7" />
-            </div>
+            <img src="/sibvpn-logo.png" alt="SibVPN" className="w-16 h-16 mx-auto rounded-2xl shadow-lg shadow-cyan-500/20" />
             <h1 className="text-2xl font-extrabold text-white">Sib<span className="text-cyan-400">vpn</span></h1>
             <p className="text-xs text-slate-400">ورود</p>
           </div>
@@ -228,9 +226,7 @@ export default function HomePage() {
       <header className="sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500 to-violet-600 flex items-center justify-center text-white shadow-lg shadow-cyan-500/20">
-              <Shield className="w-5 h-5" />
-            </div>
+            <img src="/sibvpn-logo.png" alt="SibVPN" className="w-9 h-9 rounded-xl shadow-lg shadow-cyan-500/20" />
             <div>
               <div className="font-extrabold text-white text-sm tracking-wide">IBS-Next <span className="text-cyan-400">NEXT GENERATION</span></div>
               <div className="text-[10px] text-emerald-400 flex items-center gap-1 font-mono">
