@@ -21,6 +21,7 @@ import (
 	"github.com/ibs-next/backend/internal/models"
 	"github.com/ibs-next/backend/internal/payments"
 	"github.com/ibs-next/backend/internal/ras"
+	"github.com/ibs-next/backend/internal/tgbot"
 )
 
 const ctxSubscriberKey ctxKey = "subscriberClaims"
@@ -141,13 +142,16 @@ func (s *Server) effectiveSibVPNSettings(ctx context.Context) *models.SibVPNSett
 	if cfg.USDRateToman <= 0 {
 		cfg.USDRateToman = 65000
 	}
-	// Fallback to BotSettings for card/support if still empty
+	// Fallback to BotSettings for card/support (and outbound proxy for crypto gateways on Iran servers) if still empty
 	if botCfg, err := s.Store.GetBotSettings(ctx); err == nil && botCfg != nil {
 		if cfg.CardNumber == "" {
 			cfg.CardNumber = strings.TrimSpace(botCfg.PaymentCardInfo)
 		}
 		if cfg.SupportTelegram == "" {
 			cfg.SupportTelegram = strings.TrimSpace(botCfg.SupportContact)
+		}
+		if cfg.CryptoProxyURL == "" && cfg.NowPaymentsBaseURL == "" && strings.TrimSpace(botCfg.ProxyURL) != "" {
+			cfg.CryptoProxyURL = strings.TrimSpace(botCfg.ProxyURL)
 		}
 	}
 	return cfg
@@ -321,6 +325,60 @@ func (s *Server) handleAdminListSibVPNOrders(w http.ResponseWriter, r *http.Requ
 		orders = []*models.SibVPNOrder{}
 	}
 	writeJSON(w, http.StatusOK, orders)
+}
+
+func (s *Server) handleAdminApproveSibVPNOrder(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	order, err := s.Store.GetSibVPNOrder(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "سفارش یافت نشد")
+		return
+	}
+	var body struct {
+		GroupID string `json:"group_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if strings.TrimSpace(body.GroupID) != "" {
+		if grp, err := s.Store.GetGroup(r.Context(), strings.TrimSpace(body.GroupID)); err == nil {
+			order.GroupID = grp.ID
+			order.GroupName = grp.Name
+		}
+	}
+	if strings.TrimSpace(order.GroupID) == "" {
+		writeErr(w, http.StatusBadRequest, "پلن (گروه) برای این فیش مشخص نیست؛ لطفاً ابتدا یک پلن انتخاب کنید.")
+		return
+	}
+	if err := s.fulfillPaidOrder(r.Context(), order, order.ExternalID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "sibvpn_card_approved", "sibvpn_order", order.ID, map[string]string{
+		"username":   order.Username,
+		"group_name": order.GroupName,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "فیش تایید و اکانت کاربر فعال شد"})
+}
+
+func (s *Server) handleAdminRejectSibVPNOrder(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	order, err := s.Store.GetSibVPNOrder(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "سفارش یافت نشد")
+		return
+	}
+	if order.Status == "paid" {
+		writeErr(w, http.StatusBadRequest, "سفارش قبلاً تایید و تحویل داده شده است")
+		return
+	}
+	order.Status = "rejected"
+	if err := s.Store.UpdateSibVPNOrder(r.Context(), order); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, "sibvpn_card_rejected", "sibvpn_order", order.ID, map[string]string{
+		"username": order.Username,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "فیش رد شد"})
 }
 
 func (s *Server) handleAdminListOvpnProfiles(w http.ResponseWriter, r *http.Request) {
@@ -948,10 +1006,12 @@ func (s *Server) fulfillPaidOrder(ctx context.Context, order *models.SibVPNOrder
 	return nil
 }
 
-// handleClientPaymentReceipt records a Card-to-Card payment receipt and notifies admins via Telegram Bot.
+// handleClientPaymentReceipt records a Card-to-Card payment receipt as a pending SibVPN order
+// and notifies admins via Telegram Bot with inline one-tap Approve & Deliver / Reject buttons.
 func (s *Server) handleClientPaymentReceipt(w http.ResponseWriter, r *http.Request) {
 	c := getSubscriberClaims(r)
 	var body struct {
+		GroupID       string `json:"group_id"`
 		PlanName      string `json:"plan_name"`
 		PaymentMethod string `json:"payment_method"`
 		Amount        string `json:"amount"`
@@ -968,14 +1028,85 @@ func (s *Server) handleClientPaymentReceipt(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	planName := strings.TrimSpace(body.PlanName)
+	var matchedGroup *models.UserGroup
+	if gid := strings.TrimSpace(body.GroupID); gid != "" {
+		if g, err := s.Store.GetGroup(r.Context(), gid); err == nil {
+			matchedGroup = g
+		}
+	}
+	if matchedGroup == nil && planName != "" {
+		if groups, err := s.Store.ListGroups(r.Context()); err == nil {
+			lowerPlan := strings.ToLower(planName)
+			for _, g := range groups {
+				if strings.EqualFold(strings.TrimSpace(g.Name), planName) {
+					matchedGroup = g
+					break
+				}
+			}
+			if matchedGroup == nil {
+				for _, g := range groups {
+					gn := strings.ToLower(strings.TrimSpace(g.Name))
+					if gn != "" && (strings.Contains(lowerPlan, gn) || strings.Contains(gn, lowerPlan)) {
+						matchedGroup = g
+						break
+					}
+				}
+			}
+		}
+	}
+
+	amountToman := parseNumericAmount(body.Amount)
+	groupID := ""
+	if matchedGroup != nil {
+		groupID = matchedGroup.ID
+		planName = matchedGroup.Name
+		if amountToman <= 0 && matchedGroup.Price > 0 {
+			amountToman = matchedGroup.Price
+		}
+	}
+	if planName == "" {
+		planName = "نامشخص"
+	}
+
+	cfg := s.effectiveSibVPNSettings(r.Context())
+	usdRate := cfg.USDRateToman
+	if usdRate <= 0 {
+		usdRate = 65000
+	}
+	amountUSD := 0.0
+	if amountToman > 0 {
+		amountUSD = float64(int((amountToman/usdRate)*100+0.5)) / 100.0
+	}
+
+	order := &models.SibVPNOrder{
+		ID:          uuid.NewString(),
+		UserID:      c.UserID,
+		Username:    c.Username,
+		GroupID:     groupID,
+		GroupName:   planName,
+		AmountToman: amountToman,
+		AmountUSD:   amountUSD,
+		Provider:    "card_to_card",
+		ExternalID:  tracking,
+		PayURL:      strings.TrimSpace(body.Note),
+		Status:      "pending",
+		CreatedAt:   time.Now(),
+	}
+	if err := s.Store.CreateSibVPNOrder(r.Context(), order); err != nil {
+		writeErr(w, http.StatusInternalServerError, "خطا در ثبت سفارش کارت‌به‌کارت: "+err.Error())
+		return
+	}
+
 	_ = s.Store.AppendAuditLog(r.Context(), &models.AuditLog{
 		AdminID:       c.UserID,
 		AdminUsername: c.Username,
 		Action:        "sibvpn_card_receipt",
-		EntityType:    "payment_receipt",
-		EntityID:      c.Username,
+		EntityType:    "sibvpn_order",
+		EntityID:      order.ID,
 		Details: map[string]string{
-			"plan_name":     strings.TrimSpace(body.PlanName),
+			"plan_name":     planName,
+			"group_id":      groupID,
 			"amount":        strings.TrimSpace(body.Amount),
 			"tracking_code": tracking,
 			"note":          strings.TrimSpace(body.Note),
@@ -985,30 +1116,86 @@ func (s *Server) handleClientPaymentReceipt(w http.ResponseWriter, r *http.Reque
 	})
 
 	if s.Bot != nil {
+		amountText := strings.TrimSpace(body.Amount)
+		if amountText == "" && amountToman > 0 {
+			amountText = fmt.Sprintf("%.0f تومان", amountToman)
+		}
+		if amountText == "" {
+			amountText = "—"
+		}
+		noteText := strings.TrimSpace(body.Note)
+		if noteText == "" {
+			noteText = "—"
+		}
 		msg := fmt.Sprintf(
-			"💳 <b>رسید کارت‌به‌کارت جدید از اپلیکیشن SibVPN</b>\n\n"+
+			"💳 <b>فیش کارت‌به‌کارت جدید از اپلیکیشن SibVPN</b>\n\n"+
 				"👤 کاربر: <code>%s</code>\n"+
 				"📦 پلن انتخابی: <b>%s</b>\n"+
-				"💵 مبلغ: %s\n"+
+				"💵 مبلغ: <b>%s</b>\n"+
 				"🔖 کد پیگیری: <code>%s</code>\n"+
-				"📝 توضیح: %s",
+				"📝 توضیح: %s\n\n"+
+				"با زدن دکمه تایید، اشتراک کاربر بلافاصله فعال و تحویل داده می‌شود:",
 			html.EscapeString(c.Username),
-			html.EscapeString(strings.TrimSpace(body.PlanName)),
-			html.EscapeString(strings.TrimSpace(body.Amount)),
+			html.EscapeString(planName),
+			html.EscapeString(amountText),
 			html.EscapeString(tracking),
-			html.EscapeString(strings.TrimSpace(body.Note)),
+			html.EscapeString(noteText),
 		)
-		go func(text string) {
-			notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+
+		var buttons [][]tgbot.InlineButton
+		if order.GroupID != "" {
+			buttons = [][]tgbot.InlineButton{
+				{
+					{Text: "✅ تایید و تحویل اکانت", CallbackData: "sib_ok:" + order.ID},
+					{Text: "❌ رد فیش", CallbackData: "sib_no:" + order.ID},
+				},
+				{
+					{Text: "📦 تغییر پلن و تایید", CallbackData: "sib_pick:" + order.ID},
+				},
+			}
+		} else {
+			buttons = [][]tgbot.InlineButton{
+				{
+					{Text: "📦 انتخاب پلن و تحویل اکانت", CallbackData: "sib_pick:" + order.ID},
+					{Text: "❌ رد فیش", CallbackData: "sib_no:" + order.ID},
+				},
+			}
+		}
+
+		go func(text string, btns [][]tgbot.InlineButton) {
+			notifyCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
-			_ = s.Bot.NotifyAdmins(notifyCtx, text)
-		}(msg)
+			_ = s.Bot.NotifyAdminsWithButtons(notifyCtx, text, btns)
+		}(msg, buttons)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"message": "رسید کارت‌به‌کارت شما ثبت و برای پشتیبانی تلگرام ارسال شد.",
+		"ok":       true,
+		"order_id": order.ID,
+		"message":  "رسید کارت‌به‌کارت شما ثبت شد و برای تایید فوری به ربات مدیریت ارسال گردید.",
 	})
+}
+
+func parseNumericAmount(raw string) float64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r >= '۰' && r <= '۹':
+			b.WriteRune('0' + (r - '۰'))
+		case r >= '٠' && r <= '٩':
+			b.WriteRune('0' + (r - '٠'))
+		case r == '.':
+			b.WriteRune('.')
+		}
+	}
+	v, _ := strconv.ParseFloat(b.String(), 64)
+	return v
 }
 
 func (s *Server) handleClientSubscription(w http.ResponseWriter, r *http.Request) {

@@ -224,6 +224,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/sibvpn/admin/settings", adminOnly(s.handleAdminSaveSibVPNSettings))
 	mux.HandleFunc("POST /api/v1/sibvpn/admin/test-crypto", adminOnly(s.handleAdminTestCryptoGateway))
 	mux.HandleFunc("GET /api/v1/sibvpn/admin/orders", adminOnly(s.handleAdminListSibVPNOrders))
+	mux.HandleFunc("POST /api/v1/sibvpn/admin/orders/{id}/approve", adminOnly(s.handleAdminApproveSibVPNOrder))
+	mux.HandleFunc("POST /api/v1/sibvpn/admin/orders/{id}/reject", adminOnly(s.handleAdminRejectSibVPNOrder))
 	mux.HandleFunc("GET /api/v1/sibvpn/admin/ovpn", adminOnly(s.handleAdminListOvpnProfiles))
 	mux.HandleFunc("POST /api/v1/sibvpn/admin/ovpn", adminOnly(s.handleAdminCreateOvpnProfile))
 	mux.HandleFunc("PUT /api/v1/sibvpn/admin/ovpn/{id}/toggle", adminOnly(s.handleAdminToggleOvpnProfile))

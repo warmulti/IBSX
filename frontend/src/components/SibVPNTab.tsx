@@ -45,6 +45,7 @@ interface SibVPNSettings {
 interface SibVPNOrder {
   id: string;
   username: string;
+  group_id: string;
   group_name: string;
   amount_toman: number;
   amount_usd: number;
@@ -215,6 +216,24 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
       setMsg({ ok: false, text: err instanceof Error ? err.message : "خطا در ذخیره تنظیمات" });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleOrderAction(orderId: string, action: "approve" | "reject", groupId?: string) {
+    setMsg(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>(
+        `/api/v1/sibvpn/admin/orders/${orderId}/${action}`,
+        token,
+        {
+          method: "POST",
+          body: JSON.stringify(groupId ? { group_id: groupId } : {}),
+        }
+      );
+      setMsg({ ok: true, text: res.message || "عملیات انجام شد." });
+      await load();
+    } catch (err: unknown) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : "خطا در انجام عملیات روی سفارش" });
     }
   }
 
@@ -742,10 +761,10 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
         )}
       </div>
 
-      {/* Recent Automated Crypto Orders */}
+      {/* Recent Automated Crypto Orders & Card-to-Card Receipts */}
       <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
         <div className="flex items-center justify-between">
-          <h4 className="text-sm font-bold text-white">سفارش‌های خرید خودکار ارز دیجیتال ({orders.length})</h4>
+          <h4 className="text-sm font-bold text-white">سفارش‌های ارز دیجیتال و فیش‌های کارت‌به‌کارت ({orders.length})</h4>
           <button
             type="button"
             onClick={load}
@@ -755,7 +774,7 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
           </button>
         </div>
         {orders.length === 0 ? (
-          <p className="text-xs text-slate-500">هنوز سفارشی از درگاه ارز دیجیتال ثبت نشده است.</p>
+          <p className="text-xs text-slate-500">هنوز سفارشی ثبت نشده است.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-right">
@@ -763,10 +782,11 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
                 <tr>
                   <th className="py-2 px-2">کاربر</th>
                   <th className="py-2 px-2">پلن</th>
-                  <th className="py-2 px-2">درگاه</th>
+                  <th className="py-2 px-2">روش / پیگیری</th>
                   <th className="py-2 px-2">مبلغ</th>
                   <th className="py-2 px-2">وضعیت</th>
                   <th className="py-2 px-2">زمان</th>
+                  <th className="py-2 px-2">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
@@ -774,8 +794,17 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
                   <tr key={o.id}>
                     <td className="py-2 px-2 font-mono text-white">{o.username}</td>
                     <td className="py-2 px-2 text-slate-300">{o.group_name}</td>
-                    <td className="py-2 px-2 font-mono text-amber-300">{o.provider}</td>
-                    <td className="py-2 px-2 font-mono text-emerald-300">${o.amount_usd.toFixed(2)}</td>
+                    <td className="py-2 px-2">
+                      <span className="font-mono text-amber-300">{o.provider}</span>
+                      {o.external_id && (
+                        <div className="text-[10px] font-mono text-slate-400">{o.external_id}</div>
+                      )}
+                    </td>
+                    <td className="py-2 px-2 font-mono text-emerald-300">
+                      {o.provider === "card_to_card"
+                        ? `${Math.round(o.amount_toman).toLocaleString()} ت`
+                        : `$${o.amount_usd.toFixed(2)}`}
+                    </td>
                     <td className="py-2 px-2">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -790,6 +819,26 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
                       </span>
                     </td>
                     <td className="py-2 px-2 font-mono text-slate-400">{o.created_at.slice(0, 16).replace("T", " ")}</td>
+                    <td className="py-2 px-2">
+                      {o.status === "pending" && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOrderAction(o.id, "approve", o.group_id || groups[0]?.id)}
+                            className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[10px] font-bold"
+                          >
+                            تایید و تحویل
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOrderAction(o.id, "reject")}
+                            className="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 text-[10px] font-bold"
+                          >
+                            رد
+                          </button>
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

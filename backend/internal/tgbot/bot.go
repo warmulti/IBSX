@@ -30,21 +30,23 @@ type Manager struct {
 	Engine *billing.Engine
 	XUI    *xui.Manager
 
-	mu       sync.Mutex
-	cancel   context.CancelFunc
-	running  bool
-	botUser  string
-	lastErr  string
-	pending  map[int64]string // chat_id -> awaiting state ("search_user", "check_status", "reseller_login")
-	parentCtx context.Context
+	mu           sync.Mutex
+	cancel       context.CancelFunc
+	running      bool
+	botUser      string
+	lastErr      string
+	pending      map[int64]string // chat_id -> awaiting state ("search_user", "check_status", "reseller_login")
+	pendingOrder map[int64]string // chat_id -> order_id awaiting admin plan selection
+	parentCtx    context.Context
 }
 
 func NewManager(st store.Repository, eng *billing.Engine, xuiMgr *xui.Manager) *Manager {
 	return &Manager{
-		Store:   st,
-		Engine:  eng,
-		XUI:     xuiMgr,
-		pending: make(map[int64]string),
+		Store:        st,
+		Engine:       eng,
+		XUI:          xuiMgr,
+		pending:      make(map[int64]string),
+		pendingOrder: make(map[int64]string),
 	}
 }
 
@@ -67,8 +69,19 @@ func (m *Manager) Status() map[string]any {
 	}
 }
 
-// NotifyAdmins pushes an HTML message to all configured admin Telegram chat IDs (used for SibVPN payment receipts).
+// InlineButton represents a Telegram inline keyboard button exported for cross-package admin notifications.
+type InlineButton struct {
+	Text         string `json:"text"`
+	CallbackData string `json:"callback_data"`
+}
+
+// NotifyAdmins pushes an HTML message to all configured admin Telegram chat IDs (used for SibVPN notifications).
 func (m *Manager) NotifyAdmins(ctx context.Context, htmlText string) error {
+	return m.NotifyAdminsWithButtons(ctx, htmlText, nil)
+}
+
+// NotifyAdminsWithButtons pushes an HTML message with optional inline keyboard buttons to all configured admin Telegram chat IDs.
+func (m *Manager) NotifyAdminsWithButtons(ctx context.Context, htmlText string, buttons [][]InlineButton) error {
 	if m == nil || m.Store == nil {
 		return nil
 	}
@@ -79,11 +92,15 @@ func (m *Manager) NotifyAdmins(ctx context.Context, htmlText string) error {
 	client := buildHTTPClient(cfg.ProxyURL, 10*time.Second)
 	var firstErr error
 	for _, chatID := range cfg.AdminChatIDs {
-		_, err := callTG(ctx, client, cfg, "sendMessage", map[string]any{
+		payload := map[string]any{
 			"chat_id":    chatID,
 			"text":       htmlText,
 			"parse_mode": "HTML",
-		})
+		}
+		if len(buttons) > 0 {
+			payload["reply_markup"] = map[string]any{"inline_keyboard": buttons}
+		}
+		_, err := callTG(ctx, client, cfg, "sendMessage", payload)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -248,8 +265,9 @@ func (m *Manager) pollLoop(ctx context.Context, cfg *models.BotSettings) {
 func (m *Manager) HandleUpdate(ctx context.Context, client *http.Client, cfg *models.BotSettings, upd tgUpdate) {
 	if upd.CallbackQuery != nil && upd.CallbackQuery.Message != nil {
 		chatID := upd.CallbackQuery.Message.Chat.ID
+		msgID := upd.CallbackQuery.Message.MessageID
 		_, _ = callTG(ctx, client, cfg, "answerCallbackQuery", map[string]any{"callback_query_id": upd.CallbackQuery.ID})
-		m.handleCallback(ctx, client, cfg, chatID, upd.CallbackQuery.Data)
+		m.handleCallback(ctx, client, cfg, chatID, msgID, upd.CallbackQuery.Data)
 		return
 	}
 	if upd.Message == nil {
@@ -353,7 +371,7 @@ func (m *Manager) handleMessage(ctx context.Context, client *http.Client, cfg *m
 	m.sendMainMenu(ctx, client, cfg, chatID, role, adm)
 }
 
-func (m *Manager) handleCallback(ctx context.Context, client *http.Client, cfg *models.BotSettings, chatID int64, data string) {
+func (m *Manager) handleCallback(ctx context.Context, client *http.Client, cfg *models.BotSettings, chatID int64, msgID int64, data string) {
 	role, adm := m.resolveRole(ctx, cfg, chatID)
 
 	switch {
@@ -501,6 +519,31 @@ func (m *Manager) handleCallback(ctx context.Context, client *http.Client, cfg *
 	case data == "resellers" && role == "admin":
 		m.sendResellersList(ctx, client, cfg, chatID)
 
+	case data == "pending_receipts" && role == "admin":
+		m.sendPendingCardReceipts(ctx, client, cfg, chatID)
+
+	case strings.HasPrefix(data, "sib_ok:") && role == "admin":
+		orderID := strings.TrimPrefix(data, "sib_ok:")
+		m.approveSibVPNOrderFromBot(ctx, client, cfg, chatID, msgID, adm, orderID, "")
+
+	case strings.HasPrefix(data, "sib_pick:") && role == "admin":
+		orderID := strings.TrimPrefix(data, "sib_pick:")
+		m.sendSibVPNPlanPicker(ctx, client, cfg, chatID, orderID)
+
+	case strings.HasPrefix(data, "sib_ag:") && role == "admin":
+		groupID := strings.TrimPrefix(data, "sib_ag:")
+		orderID := m.getPendingOrder(chatID)
+		m.setPendingOrder(chatID, "")
+		if orderID == "" {
+			m.send(ctx, client, cfg, chatID, "⚠️ سفارش در حال انتخاب منقضی شد. لطفاً دوباره از لیست فیش‌های در انتظار انتخاب کنید.", [][]inlineBtn{{{Text: "💳 فیش‌های در انتظار", CallbackData: "pending_receipts"}}})
+			return
+		}
+		m.approveSibVPNOrderFromBot(ctx, client, cfg, chatID, msgID, adm, orderID, groupID)
+
+	case strings.HasPrefix(data, "sib_no:") && role == "admin":
+		orderID := strings.TrimPrefix(data, "sib_no:")
+		m.rejectSibVPNOrderFromBot(ctx, client, cfg, chatID, msgID, adm, orderID)
+
 	case strings.HasPrefix(data, "dep:") && role == "admin":
 		parts := strings.Split(data, ":")
 		if len(parts) == 3 {
@@ -553,6 +596,7 @@ func (m *Manager) sendMainMenu(ctx context.Context, client *http.Client, cfg *mo
 	case "admin":
 		rows := [][]inlineBtn{
 			{{Text: "📊 آمار لحظه‌ای سرور", CallbackData: "stats"}, {Text: "🟢 کاربران آنلاین", CallbackData: "online"}},
+			{{Text: "💳 فیش‌های کارت‌به‌کارت در انتظار", CallbackData: "pending_receipts"}},
 			{{Text: "➕ ساخت سریع اکانت (تکی/تعدادی)", CallbackData: "create_pick_group"}},
 			{{Text: "🔍 جستجوی کاربر", CallbackData: "search_prompt"}, {Text: "👥 آخرین کاربران", CallbackData: "my_users"}},
 			{{Text: "💼 مدیریت و شارژ نمایندگان", CallbackData: "resellers"}},
@@ -986,6 +1030,320 @@ func (m *Manager) send(ctx context.Context, client *http.Client, cfg *models.Bot
 		payload["reply_markup"] = map[string]any{"inline_keyboard": keyboard}
 	}
 	_, _ = callTG(ctx, client, cfg, "sendMessage", payload)
+}
+
+func (m *Manager) editMessage(ctx context.Context, client *http.Client, cfg *models.BotSettings, chatID int64, msgID int64, text string) {
+	if msgID <= 0 {
+		return
+	}
+	_, _ = callTG(ctx, client, cfg, "editMessageText", map[string]any{
+		"chat_id":    chatID,
+		"message_id": msgID,
+		"text":       text,
+		"parse_mode": "HTML",
+	})
+}
+
+func (m *Manager) setPendingOrder(chatID int64, orderID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pendingOrder == nil {
+		m.pendingOrder = make(map[int64]string)
+	}
+	if orderID == "" {
+		delete(m.pendingOrder, chatID)
+	} else {
+		m.pendingOrder[chatID] = orderID
+	}
+}
+
+func (m *Manager) getPendingOrder(chatID int64) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pendingOrder[chatID]
+}
+
+func (m *Manager) sendPendingCardReceipts(ctx context.Context, client *http.Client, cfg *models.BotSettings, chatID int64) {
+	orders, err := m.Store.ListSibVPNOrders(ctx, 50)
+	if err != nil {
+		m.send(ctx, client, cfg, chatID, "❌ خطا در خواندن فیش‌ها از دیتابیس.", nil)
+		return
+	}
+	var pending []*models.SibVPNOrder
+	for _, o := range orders {
+		if o.Provider == "card_to_card" && o.Status == "pending" {
+			pending = append(pending, o)
+		}
+	}
+	if len(pending) == 0 {
+		m.send(ctx, client, cfg, chatID, "✅ هیچ فیش کارت‌به‌کارتی در انتظار تایید نیست.", [][]inlineBtn{{{Text: "🏠 منوی اصلی", CallbackData: "menu"}}})
+		return
+	}
+
+	m.send(ctx, client, cfg, chatID, fmt.Sprintf("💳 <b>%d فیش کارت‌به‌کارت در انتظار تایید:</b>", len(pending)), nil)
+	for i, o := range pending {
+		if i >= 10 {
+			break
+		}
+		planLabel := o.GroupName
+		if planLabel == "" {
+			planLabel = "انتخاب نشده"
+		}
+		text := fmt.Sprintf(
+			"💳 <b>فیش کارت‌به‌کارت در انتظار تایید</b>\n\n"+
+				"👤 کاربر: <code>%s</code>\n"+
+				"📦 پلن: <b>%s</b>\n"+
+				"💵 مبلغ: <b>%.0f تومان</b>\n"+
+				"🔖 کد پیگیری: <code>%s</code>\n"+
+				"🕒 زمان: <code>%s</code>",
+			html.EscapeString(o.Username),
+			html.EscapeString(planLabel),
+			o.AmountToman,
+			html.EscapeString(o.ExternalID),
+			o.CreatedAt.Format("2006-01-02 15:04"),
+		)
+		var rows [][]inlineBtn
+		if o.GroupID != "" {
+			rows = [][]inlineBtn{
+				{
+					{Text: "✅ تایید و تحویل اکانت", CallbackData: "sib_ok:" + o.ID},
+					{Text: "❌ رد فیش", CallbackData: "sib_no:" + o.ID},
+				},
+				{
+					{Text: "📦 تغییر پلن و تایید", CallbackData: "sib_pick:" + o.ID},
+				},
+			}
+		} else {
+			rows = [][]inlineBtn{
+				{
+					{Text: "📦 انتخاب پلن و تحویل اکانت", CallbackData: "sib_pick:" + o.ID},
+					{Text: "❌ رد فیش", CallbackData: "sib_no:" + o.ID},
+				},
+			}
+		}
+		m.send(ctx, client, cfg, chatID, text, rows)
+	}
+}
+
+func (m *Manager) sendSibVPNPlanPicker(ctx context.Context, client *http.Client, cfg *models.BotSettings, chatID int64, orderID string) {
+	order, err := m.Store.GetSibVPNOrder(ctx, orderID)
+	if err != nil {
+		m.send(ctx, client, cfg, chatID, "❌ سفارش یافت نشد.", nil)
+		return
+	}
+	if order.Status == "paid" {
+		m.send(ctx, client, cfg, chatID, "⚠️ این فیش قبلاً تایید و اکانت تحویل داده شده است.", nil)
+		return
+	}
+	groups, err := m.Store.ListGroups(ctx)
+	if err != nil || len(groups) == 0 {
+		m.send(ctx, client, cfg, chatID, "❌ هیچ گروه/پلنی در IBSx تعریف نشده است.", nil)
+		return
+	}
+	m.setPendingOrder(chatID, order.ID)
+	var rows [][]inlineBtn
+	for _, g := range groups {
+		lbl := fmt.Sprintf("✅ %s (%d%s • %.0f ت)", g.Name, g.DurationValue, shortUnit(g.DurationUnit), g.Price)
+		rows = append(rows, []inlineBtn{{Text: lbl, CallbackData: "sib_ag:" + g.ID}})
+	}
+	rows = append(rows, []inlineBtn{{Text: "❌ رد فیش", CallbackData: "sib_no:" + order.ID}, {Text: "🏠 منو", CallbackData: "menu"}})
+	msg := fmt.Sprintf(
+		"📦 <b>انتخاب پلن برای تایید و تحویل اکانت</b>\n\n"+
+			"👤 کاربر: <code>%s</code>\n"+
+			"🔖 کد پیگیری: <code>%s</code>\n"+
+			"💵 مبلغ اعلامی: <b>%.0f تومان</b>\n\n"+
+			"پلن مورد نظر برای فعال‌سازی اکانت را انتخاب کنید:",
+		html.EscapeString(order.Username),
+		html.EscapeString(order.ExternalID),
+		order.AmountToman,
+	)
+	m.send(ctx, client, cfg, chatID, msg, rows)
+}
+
+func (m *Manager) approveSibVPNOrderFromBot(ctx context.Context, client *http.Client, cfg *models.BotSettings, chatID int64, msgID int64, adm *models.Admin, orderID string, overrideGroupID string) {
+	order, err := m.Store.GetSibVPNOrder(ctx, orderID)
+	if err != nil {
+		m.send(ctx, client, cfg, chatID, "❌ سفارش مورد نظر یافت نشد.", nil)
+		return
+	}
+	if order.Status == "paid" {
+		m.editMessage(ctx, client, cfg, chatID, msgID, fmt.Sprintf("✅ فیش کاربر <code>%s</code> قبلاً تایید و تحویل داده شده است.", html.EscapeString(order.Username)))
+		return
+	}
+
+	groupID := strings.TrimSpace(overrideGroupID)
+	if groupID == "" {
+		groupID = strings.TrimSpace(order.GroupID)
+	}
+	if groupID == "" {
+		m.sendSibVPNPlanPicker(ctx, client, cfg, chatID, order.ID)
+		return
+	}
+
+	u, err := m.Store.GetUser(ctx, order.UserID)
+	if err != nil {
+		u, err = m.Store.GetUserByUsername(ctx, order.Username)
+		if err != nil {
+			m.send(ctx, client, cfg, chatID, "❌ کاربر سفارش در دیتابیس یافت نشد.", nil)
+			return
+		}
+	}
+	grp, err := m.Store.GetGroup(ctx, groupID)
+	if err != nil {
+		m.sendSibVPNPlanPicker(ctx, client, cfg, chatID, order.ID)
+		return
+	}
+
+	now := time.Now()
+	gid := grp.ID
+	u.GroupID = &gid
+	u.Status = "active"
+	u.LockReason = ""
+	u.TrafficMode = "inherit"
+	u.TrafficUsedBytes = 0
+	u.MonthlyTrafficUsedBytes = 0
+	if grp.TrafficMode == "monthly" || grp.TrafficMode == "monthly_and_total" {
+		nextReset := now.AddDate(0, 1, 0)
+		u.MonthlyResetAt = &nextReset
+	}
+
+	base := now
+	if u.ExpiresAt != nil && u.ExpiresAt.After(now) {
+		base = *u.ExpiresAt
+	}
+	u.ExpiresAt = models.AddDuration(base, grp.DurationValue, grp.DurationUnit)
+
+	if err := m.Store.UpdateUser(ctx, u); err != nil {
+		m.send(ctx, client, cfg, chatID, "❌ خطا در فعال‌سازی کاربر: "+html.EscapeString(err.Error()), nil)
+		return
+	}
+
+	if m.XUI != nil && grp.XUIPanelID != nil && *grp.XUIPanelID != "" && grp.XUIInboundID > 0 {
+		_ = m.XUI.ProvisionUser(ctx, u, grp, *grp.XUIPanelID, grp.XUIInboundID)
+		_ = m.XUI.ResetUserTraffic(ctx, u)
+	}
+
+	paidAt := now
+	order.Status = "paid"
+	order.PaidAt = &paidAt
+	order.GroupID = grp.ID
+	order.GroupName = grp.Name
+	if order.AmountToman <= 0 && grp.Price > 0 {
+		order.AmountToman = grp.Price
+	}
+	_ = m.Store.UpdateSibVPNOrder(ctx, order)
+
+	adminID := "telegram-admin"
+	adminName := "telegram-admin"
+	if adm != nil {
+		adminID = adm.ID
+		adminName = adm.Username
+	}
+	_ = m.Store.AppendCreditLog(ctx, &models.CreditLog{
+		UserID:        u.ID,
+		Username:      u.Username,
+		AdminID:       adminID,
+		AdminUsername: adminName,
+		Action:        "card_to_card_approved",
+		DeltaCredit:   order.AmountToman,
+		Comment:       fmt.Sprintf("تایید فیش کارت‌به‌کارت %s (کد پیگیری: %s) از ربات تلگرام", grp.Name, order.ExternalID),
+		CreatedAt:     now,
+	})
+	_ = m.Store.AppendAuditLog(ctx, &models.AuditLog{
+		AdminID:       adminID,
+		AdminUsername: adminName,
+		Action:        "sibvpn_card_approved",
+		EntityType:    "sibvpn_order",
+		EntityID:      order.ID,
+		Details: map[string]string{
+			"username":      u.Username,
+			"group_name":    grp.Name,
+			"tracking_code": order.ExternalID,
+		},
+		CreatedAt: now,
+	})
+
+	expStr := "نامحدود"
+	if u.ExpiresAt != nil {
+		expStr = u.ExpiresAt.Format("2006-01-02")
+	}
+	doneMsg := fmt.Sprintf(
+		"✅ <b>فیش تایید و اکانت تحویل داده شد!</b>\n\n"+
+			"👤 کاربر: <code>%s</code>\n"+
+			"📦 پلن فعال‌شده: <b>%s</b>\n"+
+			"📅 تاریخ انقضا: <code>%s</code>\n"+
+			"🔖 کد پیگیری: <code>%s</code>\n"+
+			"👮 تاییدکننده: <b>%s</b>\n\n"+
+			"🚀 سرورها و پروتکل‌ها بلافاصله در اپلیکیشن SibVPN کاربر فعال شدند.",
+		html.EscapeString(u.Username),
+		html.EscapeString(grp.Name),
+		expStr,
+		html.EscapeString(order.ExternalID),
+		html.EscapeString(adminName),
+	)
+	if u.XUIShareLink != "" {
+		doneMsg += fmt.Sprintf("\n\n🔗 <b>لینک Xray/3X-UI:</b>\n<code>%s</code>", html.EscapeString(u.XUIShareLink))
+	}
+	m.editMessage(ctx, client, cfg, chatID, msgID, doneMsg)
+
+	// Notify the customer on Telegram too if they previously linked their Telegram chat ID
+	if u.TelegramChatID != nil && *u.TelegramChatID != 0 {
+		custMsg := fmt.Sprintf(
+			"🎉 <b>اشتراک SibVPN شما با موفقیت فعال شد!</b>\n\n"+
+				"👤 نام کاربری: <code>%s</code>\n"+
+				"📦 پلن: <b>%s</b>\n"+
+				"📅 اعتبار تا: <code>%s</code>\n\n"+
+				"کافی است وارد اپلیکیشن SibVPN شده و دکمه اتصال را بزنید.",
+			html.EscapeString(u.Username),
+			html.EscapeString(grp.Name),
+			expStr,
+		)
+		m.send(ctx, client, cfg, *u.TelegramChatID, custMsg, nil)
+	}
+}
+
+func (m *Manager) rejectSibVPNOrderFromBot(ctx context.Context, client *http.Client, cfg *models.BotSettings, chatID int64, msgID int64, adm *models.Admin, orderID string) {
+	order, err := m.Store.GetSibVPNOrder(ctx, orderID)
+	if err != nil {
+		m.send(ctx, client, cfg, chatID, "❌ سفارش یافت نشد.", nil)
+		return
+	}
+	if order.Status == "paid" {
+		m.send(ctx, client, cfg, chatID, "⚠️ این فیش قبلاً تایید و تحویل داده شده است و قابل رد نیست.", nil)
+		return
+	}
+	order.Status = "rejected"
+	_ = m.Store.UpdateSibVPNOrder(ctx, order)
+
+	adminID := "telegram-admin"
+	adminName := "telegram-admin"
+	if adm != nil {
+		adminID = adm.ID
+		adminName = adm.Username
+	}
+	_ = m.Store.AppendAuditLog(ctx, &models.AuditLog{
+		AdminID:       adminID,
+		AdminUsername: adminName,
+		Action:        "sibvpn_card_rejected",
+		EntityType:    "sibvpn_order",
+		EntityID:      order.ID,
+		Details: map[string]string{
+			"username":      order.Username,
+			"tracking_code": order.ExternalID,
+		},
+		CreatedAt: time.Now(),
+	})
+
+	rejectMsg := fmt.Sprintf(
+		"❌ <b>فیش کارت‌به‌کارت رد شد</b>\n\n"+
+			"👤 کاربر: <code>%s</code>\n"+
+			"🔖 کد پیگیری: <code>%s</code>\n"+
+			"👮 بررسی‌کننده: <b>%s</b>",
+		html.EscapeString(order.Username),
+		html.EscapeString(order.ExternalID),
+		html.EscapeString(adminName),
+	)
+	m.editMessage(ctx, client, cfg, chatID, msgID, rejectMsg)
 }
 
 func (m *Manager) setPending(chatID int64, state string) {
