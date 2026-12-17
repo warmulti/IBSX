@@ -277,7 +277,7 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
   },
 };`;
 
-  const baseWebhook = (cfg.public_api_url || "https://ibsx.sibvpn.com").replace(/\/+$/, "");
+  const baseWebhook = (cfg.public_api_url || "https://sibvpn.com").replace(/\/+$/, "");
 
   return (
     <form onSubmit={handleSave} className="space-y-5">
@@ -334,7 +334,7 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
             <input
               value={cfg.public_api_url}
               onChange={(e) => setCfg({ ...cfg, public_api_url: e.target.value })}
-              placeholder="https://ibsx.sibvpn.com"
+              placeholder="https://sibvpn.com"
               className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
             />
           </div>

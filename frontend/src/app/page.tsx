@@ -177,8 +177,8 @@ export default function HomePage() {
             <div className="w-14 h-14 mx-auto rounded-2xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-400">
               <Shield className="w-7 h-7" />
             </div>
-            <h1 className="text-2xl font-extrabold text-white">IBS-Next <span className="text-cyan-400">AAA</span></h1>
-            <p className="text-xs text-slate-400">ورود ادمین اصلی و نمایندگان (Resellers) • RADIUS + سنایی 3X-UI</p>
+            <h1 className="text-2xl font-extrabold text-white">Sib<span className="text-cyan-400">vpn</span></h1>
+            <p className="text-xs text-slate-400">ورود</p>
           </div>
           {loginErr && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs text-center">{loginErr}</div>}
           <div className="space-y-3">

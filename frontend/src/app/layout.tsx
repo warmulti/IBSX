@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "IBS-Next | سیستم جامع اکانتینگ و RADIUS",
-  description: "سیستم اکانتینگ، AAA و مدیریت هوشمند RASها (MikroTik، VPN، ISP)",
+  title: "Sibvpn",
+  description: "Sibvpn Panel",
 };
 
 export default function RootLayout({
