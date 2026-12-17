@@ -228,10 +228,7 @@ export default function HomePage() {
           <div className="flex items-center gap-3">
             <img src="/sibvpn-logo.png" alt="SibVPN" className="w-9 h-9 rounded-xl shadow-lg shadow-cyan-500/20" />
             <div>
-              <div className="font-extrabold text-white text-sm tracking-wide">IBS-Next <span className="text-cyan-400">NEXT GENERATION</span></div>
-              <div className="text-[10px] text-emerald-400 flex items-center gap-1 font-mono">
-                <Radio className="w-3 h-3 animate-pulse" /> PostgreSQL + RADIUS :1812/:1813 Active
-              </div>
+              <div className="font-extrabold text-white text-sm tracking-wide">سیستم جامع مدیریت کاربران و سرویس ها <span className="text-cyan-400">sibvpn</span></div>
             </div>
           </div>
 
