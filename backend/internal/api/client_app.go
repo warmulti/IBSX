@@ -256,6 +256,8 @@ func (s *Server) handleAdminSaveSibVPNSettings(w http.ResponseWriter, r *http.Re
 		return
 	}
 	body.PublicAPIURL = strings.TrimRight(strings.TrimSpace(body.PublicAPIURL), "/")
+	body.NowPaymentsBaseURL = strings.TrimRight(strings.TrimSpace(body.NowPaymentsBaseURL), "/")
+	body.CryptoProxyURL = strings.TrimSpace(body.CryptoProxyURL)
 	body.CardNumber = strings.TrimSpace(body.CardNumber)
 	body.CardHolder = strings.TrimSpace(body.CardHolder)
 	body.SupportTelegram = strings.TrimSpace(body.SupportTelegram)
@@ -274,6 +276,38 @@ func (s *Server) handleAdminSaveSibVPNSettings(w http.ResponseWriter, r *http.Re
 		"coinpayments":       strconv.FormatBool(body.CoinPaymentsEnabled),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "تنظیمات اپلیکیشن SibVPN ذخیره و بلافاصله اعمال شد"})
+}
+
+func (s *Server) handleAdminTestCryptoGateway(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Provider           string `json:"provider"`
+		NowPaymentsBaseURL string `json:"nowpayments_base_url"`
+		NowPaymentsAPIKey  string `json:"nowpayments_api_key"`
+		NowPaymentsSandbox *bool  `json:"nowpayments_sandbox"`
+		CryptoProxyURL     string `json:"crypto_proxy_url"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	cfg := *s.effectiveSibVPNSettings(r.Context())
+	if strings.TrimSpace(req.NowPaymentsBaseURL) != "" {
+		cfg.NowPaymentsBaseURL = strings.TrimRight(strings.TrimSpace(req.NowPaymentsBaseURL), "/")
+	}
+	if strings.TrimSpace(req.NowPaymentsAPIKey) != "" {
+		cfg.NowPaymentsAPIKey = strings.TrimSpace(req.NowPaymentsAPIKey)
+	}
+	if req.NowPaymentsSandbox != nil {
+		cfg.NowPaymentsSandbox = *req.NowPaymentsSandbox
+	}
+	if strings.TrimSpace(req.CryptoProxyURL) != "" {
+		cfg.CryptoProxyURL = strings.TrimSpace(req.CryptoProxyURL)
+	}
+
+	msg, err := payments.TestCryptoGateway(r.Context(), &cfg, req.Provider)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
 }
 
 func (s *Server) handleAdminListSibVPNOrders(w http.ResponseWriter, r *http.Request) {

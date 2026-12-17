@@ -222,6 +222,7 @@ func (s *Server) Handler() http.Handler {
 	// Admin Web UI endpoints for managing SibVPN App Settings, OpenVPN Profiles & Automated Crypto Orders (zero .env edits)
 	mux.HandleFunc("GET /api/v1/sibvpn/admin/settings", adminOnly(s.handleAdminGetSibVPNSettings))
 	mux.HandleFunc("PUT /api/v1/sibvpn/admin/settings", adminOnly(s.handleAdminSaveSibVPNSettings))
+	mux.HandleFunc("POST /api/v1/sibvpn/admin/test-crypto", adminOnly(s.handleAdminTestCryptoGateway))
 	mux.HandleFunc("GET /api/v1/sibvpn/admin/orders", adminOnly(s.handleAdminListSibVPNOrders))
 	mux.HandleFunc("GET /api/v1/sibvpn/admin/ovpn", adminOnly(s.handleAdminListOvpnProfiles))
 	mux.HandleFunc("POST /api/v1/sibvpn/admin/ovpn", adminOnly(s.handleAdminCreateOvpnProfile))

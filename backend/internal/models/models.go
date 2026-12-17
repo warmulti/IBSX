@@ -83,6 +83,8 @@ type SibVPNSettings struct {
 	NowPaymentsAPIKey      string    `json:"nowpayments_api_key,omitempty"`
 	NowPaymentsIPNSecret   string    `json:"nowpayments_ipn_secret,omitempty"`
 	NowPaymentsSandbox     bool      `json:"nowpayments_sandbox"`
+	NowPaymentsBaseURL     string    `json:"nowpayments_base_url"`
+	CryptoProxyURL         string    `json:"crypto_proxy_url"`
 	CoinPaymentsEnabled    bool      `json:"coinpayments_enabled"`
 	CoinPaymentsPublicKey  string    `json:"coinpayments_public_key,omitempty"`
 	CoinPaymentsPrivateKey string    `json:"coinpayments_private_key,omitempty"`

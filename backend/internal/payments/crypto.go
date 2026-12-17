@@ -25,7 +25,97 @@ type InvoiceResult struct {
 	PayURL     string
 }
 
-var httpClient = &http.Client{Timeout: 15 * time.Second}
+var defaultHTTPClient = &http.Client{Timeout: 20 * time.Second}
+
+func buildHTTPClient(proxyRaw string) (*http.Client, error) {
+	proxyRaw = strings.TrimSpace(proxyRaw)
+	if proxyRaw == "" {
+		return defaultHTTPClient, nil
+	}
+	u, err := url.Parse(proxyRaw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("invalid crypto_proxy_url %q (expected http://, https://, or socks5://host:port)", proxyRaw)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h" {
+		return nil, fmt.Errorf("unsupported proxy scheme %q (use http, https, socks5, or socks5h)", u.Scheme)
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = http.ProxyURL(u)
+	return &http.Client{
+		Transport: tr,
+		Timeout:   20 * time.Second,
+	}, nil
+}
+
+func resolveNowPaymentsBaseURL(cfg *models.SibVPNSettings) string {
+	if custom := strings.TrimRight(strings.TrimSpace(cfg.NowPaymentsBaseURL), "/"); custom != "" {
+		return custom
+	}
+	if cfg.NowPaymentsSandbox {
+		return "https://api-sandbox.nowpayments.io"
+	}
+	return "https://api.nowpayments.io"
+}
+
+// TestCryptoGateway checks outbound connectivity (through optional proxy / reverse-proxy URL) to NOWPayments or CoinPayments.
+func TestCryptoGateway(ctx context.Context, cfg *models.SibVPNSettings, provider string) (string, error) {
+	client, err := buildHTTPClient(cfg.CryptoProxyURL)
+	if err != nil {
+		return "", err
+	}
+
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "coinpayments":
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.coinpayments.net/api.php", nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", fmt.Errorf("CoinPayments unreachable: %w", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusForbidden {
+			return "", fmt.Errorf("CoinPayments blocked this server IP (HTTP 403 Cloudflare) — configure a foreign SOCKS5/HTTP proxy")
+		}
+		return fmt.Sprintf("اتصال به CoinPayments برقرار است (HTTP %d)", resp.StatusCode), nil
+	default:
+		base := resolveNowPaymentsBaseURL(cfg)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/status", nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", fmt.Errorf("NOWPayments unreachable (%s): %w", base, err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", fmt.Errorf("NOWPayments returned HTTP %d from %s: %s", resp.StatusCode, base, strings.TrimSpace(string(body)))
+		}
+		statusMsg := fmt.Sprintf("اتصال به NOWPayments (%s) موفق بود ✓ — پاسخ: %s", base, strings.TrimSpace(string(body)))
+
+		// If API key is configured, also validate the API key via /v1/currencies
+		if apiKey := strings.TrimSpace(cfg.NowPaymentsAPIKey); apiKey != "" {
+			req2, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/currencies?fixed_rate=false", nil)
+			if err == nil {
+				req2.Header.Set("x-api-key", apiKey)
+				if resp2, err2 := client.Do(req2); err2 == nil {
+					defer resp2.Body.Close()
+					if resp2.StatusCode >= 200 && resp2.StatusCode < 300 {
+						statusMsg += " | کلید API معتبر است ✓"
+					} else {
+						b2, _ := io.ReadAll(io.LimitReader(resp2.Body, 512))
+						return "", fmt.Errorf("اتصال به سرور برقرار شد اما کلید API رد شد (HTTP %d): %s", resp2.StatusCode, strings.TrimSpace(string(b2)))
+					}
+				}
+			}
+		}
+		return statusMsg, nil
+	}
+}
 
 // CreateNowPaymentsInvoice creates an automatic crypto payment invoice via NOWPayments REST API v1.
 func CreateNowPaymentsInvoice(
@@ -39,10 +129,11 @@ func CreateNowPaymentsInvoice(
 	if strings.TrimSpace(cfg.NowPaymentsAPIKey) == "" {
 		return nil, fmt.Errorf("NOWPayments API key is not configured")
 	}
-	base := "https://api.nowpayments.io"
-	if cfg.NowPaymentsSandbox {
-		base = "https://api-sandbox.nowpayments.io"
+	client, err := buildHTTPClient(cfg.CryptoProxyURL)
+	if err != nil {
+		return nil, err
 	}
+	base := resolveNowPaymentsBaseURL(cfg)
 
 	payload := map[string]any{
 		"price_amount":      round2(amountUSD),
@@ -62,7 +153,7 @@ func CreateNowPaymentsInvoice(
 	req.Header.Set("x-api-key", strings.TrimSpace(cfg.NowPaymentsAPIKey))
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("NOWPayments request failed: %w", err)
 	}
@@ -152,6 +243,11 @@ func CreateCoinPaymentsTransaction(
 	mac.Write([]byte(encoded))
 	hmacSig := hex.EncodeToString(mac.Sum(nil))
 
+	client, err := buildHTTPClient(cfg.CryptoProxyURL)
+	if err != nil {
+		return nil, err
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://www.coinpayments.net/api.php", strings.NewReader(encoded))
 	if err != nil {
 		return nil, err
@@ -159,7 +255,7 @@ func CreateCoinPaymentsTransaction(
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HMAC", hmacSig)
 
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("CoinPayments request failed: %w", err)
 	}

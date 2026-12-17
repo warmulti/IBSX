@@ -32,6 +32,8 @@ interface SibVPNSettings {
   nowpayments_api_key?: string;
   nowpayments_ipn_secret?: string;
   nowpayments_sandbox: boolean;
+  nowpayments_base_url: string;
+  crypto_proxy_url: string;
   coinpayments_enabled: boolean;
   coinpayments_public_key?: string;
   coinpayments_private_key?: string;
@@ -80,6 +82,8 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
     nowpayments_api_key: "",
     nowpayments_ipn_secret: "",
     nowpayments_sandbox: false,
+    nowpayments_base_url: "",
+    crypto_proxy_url: "",
     coinpayments_enabled: false,
     coinpayments_public_key: "",
     coinpayments_private_key: "",
@@ -95,6 +99,8 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
   const [ovpnText, setOvpnText] = useState("");
   const [ovpnBusy, setOvpnBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testingProvider, setTestingProvider] = useState<string | null>(null);
+  const [showWorkerSnippet, setShowWorkerSnippet] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -211,6 +217,46 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
       setBusy(false);
     }
   }
+
+  async function handleTestCrypto(provider: "nowpayments" | "coinpayments") {
+    setTestingProvider(provider);
+    setMsg(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>(
+        "/api/v1/sibvpn/admin/test-crypto",
+        token,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            provider,
+            nowpayments_base_url: cfg.nowpayments_base_url,
+            nowpayments_api_key: cfg.nowpayments_api_key,
+            nowpayments_sandbox: cfg.nowpayments_sandbox,
+            crypto_proxy_url: cfg.crypto_proxy_url,
+          }),
+        }
+      );
+      setMsg({ ok: true, text: res.message || "اتصال درگاه موفق بود." });
+    } catch (err: unknown) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : "خطا در تست اتصال درگاه" });
+    } finally {
+      setTestingProvider(null);
+    }
+  }
+
+  const cfWorkerCode = `export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    const target = "https://api.nowpayments.io" + url.pathname + url.search;
+    const headers = new Headers(request.headers);
+    headers.set("Host", "api.nowpayments.io");
+    return fetch(target, {
+      method: request.method,
+      headers,
+      body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+    });
+  },
+};`;
 
   const baseWebhook = (cfg.public_api_url || "https://ibsx.sibvpn.com").replace(/\/+$/, "");
 
@@ -494,6 +540,77 @@ export function SibVPNTab({ token, groups }: { token: string; groups: UserGroup[
           <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[10px] font-mono text-sky-300 dir-ltr text-left break-all">
             IPN URL: {baseWebhook}/api/v1/sibvpn/webhook/coinpayments
           </div>
+        </div>
+      </div>
+
+      {/* 3.5 Iran / Restricted Server Proxy & Reverse-Proxy Bypass for Crypto Gateways */}
+      <div className="p-5 rounded-2xl bg-slate-900/80 border border-amber-500/30 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-bold text-amber-300">
+            عبور از تحریم/فیلترینگ سرور ایران (پروکسی خروجی یا Cloudflare Worker)
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={testingProvider !== null}
+              onClick={() => handleTestCrypto("nowpayments")}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[11px] font-bold transition"
+            >
+              {testingProvider === "nowpayments" ? "در حال تست..." : "تست اتصال NOWPayments"}
+            </button>
+            <button
+              type="button"
+              disabled={testingProvider !== null}
+              onClick={() => handleTestCrypto("coinpayments")}
+              className="px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-[11px] font-bold transition"
+            >
+              {testingProvider === "coinpayments" ? "در حال تست..." : "تست اتصال CoinPayments"}
+            </button>
+          </div>
+        </div>
+
+        <p className="text-[11px] text-slate-400">
+          اگر سرور IBSx داخل ایران است، اتصال مستقیم به <code className="text-amber-300">api.nowpayments.io</code> با خطای <code className="text-rose-300">connection reset by peer</code> قطع می‌شود. یکی از دو روش زیر را وارد کنید (یا یک Cloudflare Worker رایگان بسازید یا آدرس پروکسی سرور خارج را وارد کنید):
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">
+              آدرس جایگزین NOWPayments (Cloudflare Worker یا Reverse Proxy خارج)
+            </label>
+            <input
+              value={cfg.nowpayments_base_url}
+              onChange={(e) => setCfg({ ...cfg, nowpayments_base_url: e.target.value })}
+              placeholder="https://nowpay-proxy.yourname.workers.dev"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-400 block mb-1">
+              پروکسی خروجی درگاه ارز دیجیتال (SOCKS5 / HTTP سرور خارج)
+            </label>
+            <input
+              value={cfg.crypto_proxy_url}
+              onChange={(e) => setCfg({ ...cfg, crypto_proxy_url: e.target.value })}
+              placeholder="socks5://user:pass@foreign-ip:1080  یا  http://foreign-ip:8080"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono dir-ltr text-left"
+            />
+          </div>
+        </div>
+
+        <div>
+          <button
+            type="button"
+            onClick={() => setShowWorkerSnippet((v) => !v)}
+            className="text-[11px] text-cyan-400 hover:text-cyan-300 underline"
+          >
+            {showWorkerSnippet ? "بستن کد Cloudflare Worker" : "مشاهده کد آماده Cloudflare Worker رایگان (بدون نیاز به سرور خارج)"}
+          </button>
+          {showWorkerSnippet && (
+            <pre className="mt-2 p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-emerald-300 dir-ltr text-left overflow-x-auto select-all">
+              {cfWorkerCode}
+            </pre>
+          )}
         </div>
       </div>
 

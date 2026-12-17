@@ -536,6 +536,7 @@ func (s *PostgresStore) GetSibVPNSettings(ctx context.Context) (*models.SibVPNSe
 		SELECT enabled, public_api_url, allow_registration, trial_enabled, trial_group_id,
 		       card_number, card_holder, support_telegram, usd_rate_toman,
 		       nowpayments_enabled, nowpayments_api_key, nowpayments_ipn_secret, nowpayments_sandbox,
+		       COALESCE(nowpayments_base_url, ''), COALESCE(crypto_proxy_url, ''),
 		       coinpayments_enabled, coinpayments_public_key, coinpayments_private_key,
 		       coinpayments_merchant_id, coinpayments_ipn_secret, coinpayments_currency, updated_at
 		FROM sibvpn_settings WHERE id = 1`).
@@ -543,6 +544,7 @@ func (s *PostgresStore) GetSibVPNSettings(ctx context.Context) (*models.SibVPNSe
 			&cfg.Enabled, &cfg.PublicAPIURL, &cfg.AllowRegistration, &cfg.TrialEnabled, &cfg.TrialGroupID,
 			&cfg.CardNumber, &cfg.CardHolder, &cfg.SupportTelegram, &cfg.USDRateToman,
 			&cfg.NowPaymentsEnabled, &cfg.NowPaymentsAPIKey, &cfg.NowPaymentsIPNSecret, &cfg.NowPaymentsSandbox,
+			&cfg.NowPaymentsBaseURL, &cfg.CryptoProxyURL,
 			&cfg.CoinPaymentsEnabled, &cfg.CoinPaymentsPublicKey, &cfg.CoinPaymentsPrivateKey,
 			&cfg.CoinPaymentsMerchantID, &cfg.CoinPaymentsIPNSecret, &cfg.CoinPaymentsCurrency, &cfg.UpdatedAt,
 		)
@@ -573,9 +575,10 @@ func (s *PostgresStore) SaveSibVPNSettings(ctx context.Context, cfg *models.SibV
 			id, enabled, public_api_url, allow_registration, trial_enabled, trial_group_id,
 			card_number, card_holder, support_telegram, usd_rate_toman,
 			nowpayments_enabled, nowpayments_api_key, nowpayments_ipn_secret, nowpayments_sandbox,
+			nowpayments_base_url, crypto_proxy_url,
 			coinpayments_enabled, coinpayments_public_key, coinpayments_private_key,
 			coinpayments_merchant_id, coinpayments_ipn_secret, coinpayments_currency, updated_at
-		) VALUES (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW())
+		) VALUES (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW())
 		ON CONFLICT (id) DO UPDATE SET
 			enabled = EXCLUDED.enabled,
 			public_api_url = EXCLUDED.public_api_url,
@@ -590,6 +593,8 @@ func (s *PostgresStore) SaveSibVPNSettings(ctx context.Context, cfg *models.SibV
 			nowpayments_api_key = COALESCE(NULLIF(EXCLUDED.nowpayments_api_key,''), sibvpn_settings.nowpayments_api_key),
 			nowpayments_ipn_secret = COALESCE(NULLIF(EXCLUDED.nowpayments_ipn_secret,''), sibvpn_settings.nowpayments_ipn_secret),
 			nowpayments_sandbox = EXCLUDED.nowpayments_sandbox,
+			nowpayments_base_url = EXCLUDED.nowpayments_base_url,
+			crypto_proxy_url = EXCLUDED.crypto_proxy_url,
 			coinpayments_enabled = EXCLUDED.coinpayments_enabled,
 			coinpayments_public_key = COALESCE(NULLIF(EXCLUDED.coinpayments_public_key,''), sibvpn_settings.coinpayments_public_key),
 			coinpayments_private_key = COALESCE(NULLIF(EXCLUDED.coinpayments_private_key,''), sibvpn_settings.coinpayments_private_key),
@@ -600,6 +605,7 @@ func (s *PostgresStore) SaveSibVPNSettings(ctx context.Context, cfg *models.SibV
 		cfg.Enabled, cfg.PublicAPIURL, cfg.AllowRegistration, cfg.TrialEnabled, cfg.TrialGroupID,
 		cfg.CardNumber, cfg.CardHolder, cfg.SupportTelegram, cfg.USDRateToman,
 		cfg.NowPaymentsEnabled, cfg.NowPaymentsAPIKey, cfg.NowPaymentsIPNSecret, cfg.NowPaymentsSandbox,
+		cfg.NowPaymentsBaseURL, cfg.CryptoProxyURL,
 		cfg.CoinPaymentsEnabled, cfg.CoinPaymentsPublicKey, cfg.CoinPaymentsPrivateKey,
 		cfg.CoinPaymentsMerchantID, cfg.CoinPaymentsIPNSecret, cfg.CoinPaymentsCurrency,
 	)
